@@ -30,7 +30,7 @@ npx tsc --noEmit
 
 ## EA deployment notes
 ```bash
-MT5_MQL5="/Users/anthony/Library/Application Support/net.metaquotes.wine.metatrader5/drive_c/Program Files/MetaTrader 5/MQL5"
+MT5_MQL5="/Users/shekyungwong/Library/Application Support/net.metaquotes.wine.metatrader5/drive_c/Program Files/MetaTrader 5/MQL5"
 cp ea/Include/*.mqh "$MT5_MQL5/Include/CopyTradeBot/"
 cp ea/Experts/TelegramRelay.mq5 "$MT5_MQL5/Experts/"
 ```
