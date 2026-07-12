@@ -1,84 +1,31 @@
-# Repository Guidance Summary
+# Automated Signal Relay Agent Contract
 
-## Spectra workflow
-This repo uses Spectra for spec-driven development.
+This is a live Nexus Lab service. It receives Vantage strategy events on port
+`3001` and publishes approved Telegram and Discord signals.
 
-- Specs: `openspec/specs/`
-- Change proposals: `openspec/changes/`
-- Main flow: `discuss? → propose → apply ⇄ ingest → archive`
-- Parked changes: use `spectra list --parked` and `spectra unpark <name>` when needed
+## Read first
 
-Use the matching Spectra command style for the active tool surface:
-- Claude-style: `/spectra:discuss`, `/spectra:propose`, `/spectra:apply`, `/spectra:ingest`, `/spectra:ask`, `/spectra:archive`
-- Agent-style: `$spectra-discuss`, `$spectra-propose`, `$spectra-apply`, `$spectra-ingest`, `$spectra-ask`, `$spectra-archive`
+1. `README.md` for the current service behavior and validation commands.
+2. `relay/package.json` for supported build and test scripts.
+3. The parent Nexus owner file
+   `../../../records/OPERATIONS_STATUS.md` for accounts, ports and current status.
 
-## Project overview
-MT5 Expert Advisor captures TMGM-backed MT5 trade events and forwards normalized notifications to Telegram through a relay service.
+## Guardrails
 
-Flow:
-`MT5 EA (MQL5) → Webhook POST → Relay Service (TypeScript/Express) → Telegram Bot API`
+- Expected MT5 account: Vantage `22503452`; expected strategy magic: `190055`.
+- Do not attach the relay EA to extra charts or change live routing without
+  Ryan's explicit approval.
+- Never print, move or commit `.env`, databases, logs, backups or live tokens.
+- Preserve Telegram and Discord message parity, deduplication, partial-close
+  aggregation and approved sticker behavior.
+- Diagnose before changing. A review request does not authorize a live change.
+- Build and test source changes before restarting the LaunchAgent.
 
-## Relay commands (`relay/`)
-```bash
-npm run dev
-npm run build
-npm start
-npm test
-npm run test:watch
-npx tsc --noEmit
-```
+## Validation
 
-## EA deployment notes
-```bash
-MT5_MQL5="/Users/shekyungwong/Library/Application Support/net.metaquotes.wine.metatrader5/drive_c/Program Files/MetaTrader 5/MQL5"
-cp ea/Include/*.mqh "$MT5_MQL5/Include/CopyTradeBot/"
-cp ea/Experts/TelegramRelay.mq5 "$MT5_MQL5/Experts/"
-```
-Compile in MetaEditor after copying.
+From `relay/`, use the package-manager scripts defined in `package.json`, then
+verify `curl -fsS http://127.0.0.1:3001/health` and
+`launchctl print gui/$(id -u)/com.nexus.automated-signal-relay`.
 
-EA logs are UTF-16LE, for example:
-```bash
-iconv -f UTF-16LE -t UTF-8 "$MT5_MQL5/Logs/$(date +%Y%m%d).log" | tail -20
-```
-
-## Architecture summary
-EA pipeline:
-`Listener → Normalizer → Classifier → Serializer → Sender`
-
-Important modules:
-- `ea/Include/EventNormalizer.mqh` — builds normalized trade-event DTOs
-- `ea/Include/EventClassifier.mqh` — classifies pending, execution, and SL/TP events
-- `ea/Experts/TelegramRelay.mq5` — main EA with dedup ring buffer and SL/TP cache
-- `relay/src/formatters/telegram-formatter.ts` — bilingual Telegram message formatting
-- `relay/src/routes/webhook.ts` — webhook intake, dedup, message + sticker dispatch
-- `relay/src/services/dedup.ts` — SQLite-backed event dedup / history lookup
-
-## Key business rules
-- Close deals are flipped so Telegram shows the original position direction, not the closing deal direction.
-- MT5 position updates do not explicitly say whether SL or TP changed, so the EA caches prior values per position.
-- Partial close formatting reconstructs total volume from remaining + closed volume.
-- Full close may need history lookup to recover original open price.
-- Relay currently treats SL at/through entry as breakeven for BE-style messaging.
-
-## Message labels
-- Open position → `🟢 開倉 Open Position`
-- Partial close profit → `💵 收走部分利潤 Partial TP`
-- Full close profit → `💰 止盈出場 Take Profit`
-- Full close loss → `📉 止損出場 Stop Loss`
-- SL modified → `🛡️ 修改止損 SL Updated`
-- Breakeven pushed → `🆙 保護推上 Breakeven+`
-- TP modified → `🎯 修改止盈 TP Updated`
-- SL triggered → `🚨 止損觸發 SL Triggered`
-- TP triggered → `🏆 止盈觸發 TP Triggered`
-
-## Testing and environment
-- Tests use `StubTelegramService` and `createTestDb()`.
-- Helper utilities live in `relay/tests/helpers.ts`.
-- Relay `.env` requires:
-  - `WEBHOOK_SECRET`
-  - `TELEGRAM_BOT_TOKEN`
-  - `TELEGRAM_CHAT_ID`
-  - optional `DB_PATH`
-
-## Current implementation note
-Webhook auth middleware is still bypassed because MQL5 SHA256 handling is not yet aligned with HMAC-SHA256 expectations.
+This folder is an independent Git repository. Commit here separately; a commit
+in the parent Nexus repository does not include this source tree.
