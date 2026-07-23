@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { calculatePips, pipDistance, formatPips } from "../src/formatters/pips.js";
+import {
+  calculatePips,
+  calculateRoundedMfePips,
+  pipDistance,
+  formatPips,
+} from "../src/formatters/pips.js";
 
 describe("Pips Calculation", () => {
   describe("calculatePips", () => {
@@ -57,6 +62,20 @@ describe("Pips Calculation", () => {
 
     it("should format zero as +0.0", () => {
       expect(formatPips(0)).toBe("+0.0");
+    });
+  });
+
+  describe("calculateRoundedMfePips", () => {
+    it("calculates Ryan's low-to-high trade range", () => {
+      expect(calculateRoundedMfePips(4005, 4030, "XAUUSD")).toBe(250);
+    });
+
+    it("rounds 192 pips down to 190", () => {
+      expect(calculateRoundedMfePips(4000, 4019.2, "XAUUSD")).toBe(190);
+    });
+
+    it("rounds 193 pips up to 195", () => {
+      expect(calculateRoundedMfePips(4000, 4019.3, "XAUUSD")).toBe(195);
     });
   });
 });

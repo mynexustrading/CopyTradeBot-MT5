@@ -5,6 +5,7 @@ import { createWebhookRouter } from "./routes/webhook.js";
 import { DedupService } from "./services/dedup.js";
 import { AuditService } from "./services/audit.js";
 import type { TelegramService } from "./services/telegram.js";
+import type { DiscordService } from "./services/discord.js";
 
 // Extend Express Request to carry raw body for HMAC verification
 declare global {
@@ -19,6 +20,7 @@ export interface AppDeps {
   readonly db: Database.Database;
   readonly webhookSecret: string;
   readonly telegram: TelegramService;
+  readonly discord?: DiscordService;
 }
 
 export function createApp(deps: AppDeps): express.Application {
@@ -48,6 +50,7 @@ export function createApp(deps: AppDeps): express.Application {
     dedup,
     audit,
     telegram: deps.telegram,
+    discord: deps.discord,
   });
 
   // TODO: re-enable auth after HMAC alignment

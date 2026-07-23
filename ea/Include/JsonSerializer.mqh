@@ -33,6 +33,9 @@ public:
       json += KVDouble("sl",       evt.sl, 5) + ",";
       json += KVDouble("tp",       evt.tp, 5) + ",";
       json += KVDouble("open_price", evt.open_price, 5) + ",";
+      json += KVDouble("market_price", evt.market_price, 5) + ",";
+      json += KVDouble("mfe_low",   evt.mfe_low, 5) + ",";
+      json += KVDouble("mfe_high",  evt.mfe_high, 5) + ",";
       json += KVDouble("total_volume", evt.total_volume, 2) + ",";
       json += KV("reason",         evt.reason) + ",";
       json += KV("comment",        evt.comment) + ",";

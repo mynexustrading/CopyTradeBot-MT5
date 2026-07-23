@@ -1,9 +1,18 @@
 import type { TradeEventPayload, BusinessEvent } from "../types.js";
-import { calculatePips, formatPips } from "./pips.js";
+import {
+  calculatePips,
+  calculateRoundedMfePips,
+  formatPips,
+  pipDistance,
+} from "./pips.js";
 import {
   isBreakEvenFromSl,
   type MarketOrderClassification,
 } from "../domain/market-order-classifier.js";
+import {
+  classifyPersonalTpTier,
+  type PersonalTpTier,
+} from "../domain/personal-tp-tier.js";
 
 // ── Event family grouping ─────────────────────────────────────────
 type EventFamily =
@@ -29,80 +38,57 @@ const EVENT_FAMILY_MAP: Record<BusinessEvent, EventFamily> = {
   PENDING_ORDER_FILLED: "pending_order",
 };
 
-const EVENT_LABEL: Record<BusinessEvent, string> = {
-  POSITION_OPENED: "\u{1F7E2} \u958B\u5009 Open Position",
-  POSITION_INCREASED: "\u{2795} \u52A0\u5009 Add Position",
-  POSITION_PARTIALLY_CLOSED: "\u{1F7E1} \u90E8\u5206\u5E73\u5009 Partial Close",
-  POSITION_CLOSED: "\u{1F534} \u5E73\u5009 Close Position",
-  SL_UPDATED: "\u{1F6E1}\uFE0F \u4FEE\u6539\u6B62\u640D SL Updated",
-  TP_UPDATED: "\u{1F3AF} \u4FEE\u6539\u6B62\u76C8 TP Updated",
-  SL_AND_TP_UPDATED: "\u{1F4DD} \u9632\u5B88\u548C\u76EE\u6807\u4FEE\u6539 SL & TP Updated",
-  STOP_LOSS_TRIGGERED: "\u{1F6A8} \u6B62\u640D\u89F8\u767C SL Triggered",
-  TAKE_PROFIT_TRIGGERED: "\u{1F3C6} \u6B62\u76C8\u89F8\u767C TP Triggered",
-  PENDING_ORDER_CREATED: "\u{1F4CB} \u65B0\u639B\u55AE Pending Order",
-  PENDING_ORDER_UPDATED: "\u{270F}\uFE0F \u4FEE\u6539\u639B\u55AE Order Updated",
-  PENDING_ORDER_CANCELLED: "\u{274C} \u53D6\u6D88\u639B\u55AE Order Cancelled",
-  PENDING_ORDER_FILLED: "\u{2705} \u639B\u55AE\u6210\u4EA4 Order Filled",
-};
+const BE_TOLERANCE_PIPS = 5;
+const TP1_BE_MIN_FLOATING_PIPS = 20;
 
 // ── Main formatter ────────────────────────────────────────────────
 export function formatTelegramMessage(
   payload: TradeEventPayload,
   overallProfitable?: boolean | null,
   classification?: MarketOrderClassification,
+  originalPositionVolume?: number | null,
 ): string {
   const family = EVENT_FAMILY_MAP[payload.event_type];
-  const label = EVENT_LABEL[payload.event_type];
-  const header = `${label}\n<b>[${payload.symbol}]</b>`;
 
+  let formatted: string;
   switch (family) {
     case "execution_open":
-      return formatExecutionOpen(header, payload, classification);
+      formatted = formatExecutionOpen(payload, classification);
+      break;
     case "execution_close":
-      return formatExecutionClose(header, payload, overallProfitable);
+      formatted = formatExecutionClose(
+        payload,
+        overallProfitable,
+        originalPositionVolume,
+      );
+      break;
     case "pending_order":
-      return formatPendingOrder(header, payload);
+      formatted = formatPendingOrder(payload);
+      break;
     case "sl_tp_modification":
-      return formatSLTPModification(header, payload);
+      formatted = formatSLTPModification(payload);
+      break;
     case "sl_tp_triggered":
-      return formatSLTPTriggered(header, payload);
+      formatted = formatSLTPTriggered(
+        payload,
+        originalPositionVolume,
+      );
+      break;
   }
-}
-
-function dirLabel(d: string | null): string {
-  if (d === "BUY") return "\u{1F535} \u505A\u591A Buy";
-  if (d === "SELL") return "\u{1F534} \u505A\u7A7A Sell";
-  return "\u2014";
-}
-
-function dirLabelLimit(d: string | null): string {
-  if (d === "BUY") return "\u{1F4C8} \u505A\u591A  BUY LIMIT / LONG ORDER \u{1F4C8}";
-  if (d === "SELL") return "\u{1F4C9} \u505A\u7A7A SELL LIMIT / SHORT ORDER \u{1F4C9}";
-  return "\u2014";
-}
-
-function dirLabelBranded(d: string | null): string {
-  if (d === "BUY") return "\u{1F4C8} \u505A\u591A BUY / LONG \u{1F4C8}";
-  if (d === "SELL") return "\u{1F4C9} \u505A\u7A7A SELL / SHORT \u{1F4C9}";
-  return "\u2014";
+  const branded = formatted.startsWith(RYAN_SIGNAL_HEADER)
+    ? formatted
+    : `${RYAN_SIGNAL_HEADER}\n\n${formatted}`;
+  return `${branded}\n${signalHashtags(payload.symbol)}`;
 }
 
 // Map instrument symbols to Chinese names
 const SYMBOL_CHINESE_MAP: Record<string, string> = {
-  XAUUSD: "\u9EC4\u91D1",    // 黄金
+  XAUUSD: "\u9EC4\u91D1\u73B0\u8D27", // 黄金现货
   BTCUSD: "\u6BD4\u7279\u5E01", // 比特币
   EURUSD: "\u6B27\u5143\u7F8E\u5143", // 欧元美元
   US100:  "\u7EB3\u65AF\u8FBE\u514B", // 纳斯达克
   NAS100: "\u7EB3\u65AF\u8FBE\u514B", // 纳斯达克
 };
-
-function symbolLabel(symbol: string): string {
-  const chinese = SYMBOL_CHINESE_MAP[symbol.toUpperCase()] ?? symbol;
-  return `\u2B50 ${chinese} ${symbol} \u2B50`;
-}
-
-const DISCLAIMER =
-  "⚠️ 仅供参考，任何投资盈亏属个人交易行为，纽克斯集团不对此承担责任，请知悉 For reference only. All investment profits and losses are the result of individual trading decisions. Nexus Group shall not be held responsible. Please be informed.";
 
 function formatPrice(value: number): string {
   if (value === 0) return "\u2014";
@@ -115,10 +101,37 @@ function formatTime(isoString: string): string {
     // MT5 server (TMGM) sends GMT+3 time labeled as UTC.
     // Convert to UTC+8: subtract 3 (to get real UTC) then add 8 = net +5 hours.
     const utc8 = new Date(d.getTime() + 5 * 60 * 60 * 1000);
-    return utc8.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC+8");
+    const [date, timeWithMs] = utc8.toISOString().split("T");
+    const time = timeWithMs?.replace(/\.\d+Z$/, "") ?? "";
+    return [
+      `Time UTC+8\uFF1A${date}\uFF0C${time}`,
+      `\u5317\u4EAC\u65F6\u95F4\uFF1A${utc8.getUTCFullYear()} \u5E74 ${
+        utc8.getUTCMonth() + 1
+      } \u6708 ${utc8.getUTCDate()} \u65E5\uFF0C${
+        chineseTime(utc8.getUTCHours(), utc8.getUTCMinutes())
+      }`,
+    ].join("\n");
   } catch {
     return isoString;
   }
+}
+
+function chineseNumber(value: number): string {
+  const digits = [
+    "\u96F6", "\u4E00", "\u4E8C", "\u4E09", "\u56DB",
+    "\u4E94", "\u516D", "\u4E03", "\u516B", "\u4E5D",
+  ];
+  if (value < 10) return digits[value] ?? String(value);
+  if (value < 20) {
+    return `\u5341${value % 10 === 0 ? "" : digits[value % 10]}`;
+  }
+  return `${digits[Math.floor(value / 10)]}\u5341${
+    value % 10 === 0 ? "" : digits[value % 10]
+  }`;
+}
+
+function chineseTime(hours: number, minutes: number): string {
+  return `${chineseNumber(hours)}\u70B9${chineseNumber(minutes)}\u5206`;
 }
 
 // ── Family formatters ─────────────────────────────────────────────
@@ -126,58 +139,113 @@ function formatTime(isoString: string): string {
 const MARKET_DISCLAIMER =
   "\u26A0\uFE0F \u4EC5\u4F9B\u6559\u5B66\u53C2\u8003\uFF0C\u8BF7\u81EA\u884C\u627F\u62C5\u98CE\u9669 Educational purpose only. Trade at your own risk.";
 
+const RYAN_SIGNAL_HEADER =
+  "<b>\u{1F935}\u200D\u2642\uFE0F Ryan's Signal \u4FE1\u53F7</b>";
+
+function signalHashtags(symbol: string): string {
+  const baseSymbol = symbol.toUpperCase().match(/^[A-Z0-9]+/)?.[0] ?? "XAUUSD";
+  return `<i>#${baseSymbol} #NexusTradingClub #ICTSMC</i>`;
+}
+
 function marketSymbolLabel(symbol: string): string {
   const chinese = SYMBOL_CHINESE_MAP[symbol.toUpperCase()] ?? symbol;
-  return `\u2B50\uFE0F ${chinese} ${symbol}`;
+  return `\u2B50\uFE0F ${symbol} ${chinese}`;
 }
 
 function marketDirLabel(d: string | null): string {
-  if (d === "BUY") return "\u{1F4C8} \u505A\u591A BUY NOW \u{1F4C8}";
-  if (d === "SELL") return "\u{1F4C9} \u505A\u7A7A SELL NOW \u{1F4C9}";
+  if (d === "BUY") return "\u{1F4C8} Buy Now \u505A\u591A";
+  if (d === "SELL") return "\u{1F4C9} Sell Now \u505A\u7A7A";
   return "\u2014";
 }
 
-function pendingCreatedDirLabel(d: string | null): string {
-  if (d === "BUY") return "\u{1F4C8} \u9650\u4EF7\u505A\u591A BUY LIMIT \u{1F4C8}";
-  if (d === "SELL") return "\u{1F4C9} \u9650\u4EF7\u505A\u7A7A SELL LIMIT \u{1F4C9}";
-  return "\u2014";
+type EntryOrderKind =
+  | "BUY_LIMIT"
+  | "SELL_LIMIT"
+  | "BUY_STOP"
+  | "SELL_STOP";
+
+function rawOrderType(p: TradeEventPayload): string {
+  return String(p.raw?.["order_type"] ?? "");
 }
 
-function pendingCancelledDirLabel(d: string | null): string {
-  if (d === "BUY") return "\u{1F4C8} \u505A\u591A BUY LIMIT \u{1F4C8}";
-  if (d === "SELL") return "\u{1F4C9} \u505A\u7A7A SELL LIMIT \u{1F4C9}";
-  return "\u2014";
+function pendingOrderKind(p: TradeEventPayload): EntryOrderKind {
+  const type = rawOrderType(p);
+  if (type.includes("BUY_STOP")) return "BUY_STOP";
+  if (type.includes("SELL_STOP")) return "SELL_STOP";
+  if (type.includes("SELL_LIMIT")) return "SELL_LIMIT";
+  return p.direction === "SELL" ? "SELL_LIMIT" : "BUY_LIMIT";
 }
 
-function marketDirLabelShort(d: string | null): string {
-  if (d === "BUY") return "\u{1F4C8} \u505A\u591A BUY \u{1F4C8}";
-  if (d === "SELL") return "\u{1F4C9} \u505A\u7A7A SELL \u{1F4C9}";
-  return "\u2014";
+function pendingDirectionLabel(
+  kind: EntryOrderKind,
+  filled: boolean,
+): string {
+  if (filled) {
+    switch (kind) {
+      case "BUY_LIMIT":
+        return "\u{1F4C8} Buy Limit Activated \u9650\u4EF7\u591A\u5355\u6FC0\u6D3B";
+      case "SELL_LIMIT":
+        return "\u{1F4C9} Sell Limit Activated \u9650\u4EF7\u7A7A\u5355\u6FC0\u6D3B";
+      case "BUY_STOP":
+        return "\u{1F4C8} Buy Stop Activated \u7A81\u7834\u591A\u5355\u6FC0\u6D3B";
+      case "SELL_STOP":
+        return "\u{1F4C9} Sell Stop Activated \u7A81\u7834\u7A7A\u5355\u6FC0\u6D3B";
+    }
+  }
+  switch (kind) {
+    case "BUY_LIMIT":
+      return "\u{1F4C8} Buy Limit \u9650\u4EF7\u505A\u591A";
+    case "SELL_LIMIT":
+      return "\u{1F4C9} Sell Limit \u9650\u4EF7\u505A\u7A7A";
+    case "BUY_STOP":
+      return "\u{1F4C8} Buy Stop \u7A81\u7834\u505A\u591A";
+    case "SELL_STOP":
+      return "\u{1F4C9} Sell Stop \u7A81\u7834\u505A\u7A7A";
+  }
 }
 
-function formatExecutionOpen(
-  _header: string,
+function formatPositionSize(volume: number): string {
+  const ratio = volume / 2.0;
+  const near = (value: number) => Math.abs(ratio - value) < 0.0001;
+  if (near(1)) return "100% \u6B63\u5E38";
+  if (near(0.5)) return "50% \u4E00\u534A";
+  if (near(0.25)) return "25% \u56DB\u5206\u4E4B\u4E00";
+  if (near(0.75)) return "75% \u56DB\u5206\u4E4B\u4E09";
+  if (near(0.125)) return "12.5% \u516B\u5206\u4E4B\u4E00";
+  if (ratio > 1) {
+    const multiple = Number(ratio.toFixed(2));
+    return `${Number((ratio * 100).toFixed(2))}% ${multiple}\u500D\u6B63\u5E38`;
+  }
+  return `${Number((ratio * 100).toFixed(2))}% \u6B63\u5E38`;
+}
+
+function formatRyanEntrySignal(
   p: TradeEventPayload,
+  pendingKind?: EntryOrderKind,
+  filled = false,
   classification?: MarketOrderClassification,
 ): string {
-  const slDisplay = p.sl > 0 ? `<b>${formatPrice(p.sl)}</b>` : "\u2014";
-  const tpDisplay = p.tp > 0 ? `<b>${formatPrice(p.tp)}</b>` : "\u2014";
-  const openHeader = classification?.kind === "add_layer"
-    ? "<b>➕ 加倉 Add Position</b>"
-    : null;
-
+  const slDisplay = formatPrice(p.sl);
+  const tpDisplay = formatPrice(p.tp);
+  const direction = classification?.kind === "add_layer"
+    ? p.direction === "SELL"
+      ? "\u2795\u{1F4C9} Add Sell Position \u7A7A\u5355\u52A0\u4ED3"
+      : "\u2795\u{1F4C8} Add Buy Position \u591A\u5355\u52A0\u4ED3"
+    : pendingKind
+      ? pendingDirectionLabel(pendingKind, filled)
+      : marketDirLabel(p.direction);
   return [
-    openHeader,
+    RYAN_SIGNAL_HEADER,
+    "",
     `<b>${marketSymbolLabel(p.symbol)}</b>`,
-    `<b>${marketDirLabel(p.direction)}</b>`,
+    `<b>${direction}</b>`,
     "",
-    `\u{1F4CA} \u5165\u573A Entry\uFF1A<b>${formatPrice(p.price)}</b>`,
-    `\u274C \u9632\u5B88 SL\uFF1A${slDisplay}`,
-    `\u{1F3AF} \u76EE\u6807 TP\uFF1A${tpDisplay}`,
+    `Entry \u5165\u573A\uFF1A${formatPrice(p.price)}`,
+    `Stop Loss \u9632\u5B88\uFF1A${slDisplay}`,
+    `Take Profit \u76EE\u6807\uFF1A${tpDisplay}`,
+    `Volume \u624B\u6570\uFF1A${formatPositionSize(p.volume)}`,
     "",
-    `\u{1F4CC} \u624B\u6570 Volume: ${p.volume.toFixed(2)}`,
-    `\u23F0 \u65F6\u95F4 Time: ${formatTime(p.occurred_at)}`,
-    p.position_id ? `\u{1F4CA} \u5355\u53F7 Position: ${p.position_id}` : null,
+    formatTime(p.occurred_at),
     "",
     `<i>${MARKET_DISCLAIMER}</i>`,
   ]
@@ -185,20 +253,32 @@ function formatExecutionOpen(
     .join("\n");
 }
 
+function approvedDirectionLabel(d: string | null): string {
+  if (d === "SELL") return "\u{1F4C9} Sell \u505A\u7A7A";
+  return "\u{1F4C8} Buy \u505A\u591A";
+}
+
+function formatExecutionOpen(
+  p: TradeEventPayload,
+  classification?: MarketOrderClassification,
+): string {
+  return formatRyanEntrySignal(p, undefined, false, classification);
+}
+
 function formatExecutionClose(
-  _header: string,
   p: TradeEventPayload,
   overallProfitable?: boolean | null,
+  originalPositionVolume?: number | null,
 ): string {
   const openPrice = p.open_price ?? 0;
   const rawTotalVol = p.total_volume ?? 0;
   const isPartial = p.event_type === "POSITION_PARTIALLY_CLOSED" ||
     (rawTotalVol > 0 && rawTotalVol !== p.volume);
-  const totalBeforeClose = isPartial ? rawTotalVol + p.volume : rawTotalVol;
-  const closePercent = totalBeforeClose > 0
-    ? ((p.volume / totalBeforeClose) * 100).toFixed(0)
-    : null;
-
+  const totalBeforeClose = originalPositionVolume && originalPositionVolume > 0
+    ? originalPositionVolume
+    : isPartial
+      ? rawTotalVol + p.volume
+      : rawTotalVol;
   // Use overall P&L (includes previous partial closes) when available,
   // otherwise fall back to single-close P&L check
   const isProfitable = overallProfitable != null
@@ -208,62 +288,24 @@ function formatExecutionClose(
         (p.direction === "SELL" && p.price < openPrice)
       : null;
   if (!isPartial && isProfitable === true) {
-    return formatTakeProfitHit(p);
+    return formatTakeProfitHit(p, totalBeforeClose);
   }
   if (!isPartial && isProfitable === false) {
-    return formatStopLossHit(p);
+    const closedNearStop =
+      p.sl > 0 && pipDistance(p.price, p.sl, p.symbol) <= 5;
+    return p.event_type === "POSITION_CLOSED" && !closedNearStop
+      ? formatCutLoss(p, totalBeforeClose)
+      : formatStopLossHit(p, totalBeforeClose);
   }
 
   if (isPartial) {
-    return formatPartialClose(p, isProfitable, totalBeforeClose, closePercent);
+    return formatPartialClose(p, isProfitable, totalBeforeClose);
   }
 
-  // Determine header and close price label
-  let closeHeader: string;
-  let closePriceLabel: string;
-  if (isProfitable !== null) {
-    if (isProfitable) {
-      closeHeader = "\u{1F3C6} \u6B62\u76C8\u79BB\u573A Take Profit Hit";
-      closePriceLabel = "\u{1F3AF} \u5E73\u4ED3\u4EF7\u683C Take Profit";
-    } else {
-      closeHeader = "\u274C \u6B62\u635F\u79BB\u573A Stop Loss Hit";
-      closePriceLabel = "\u274C \u5E73\u4ED3\u4EF7\u683C Stop Loss";
-    }
-  } else {
-    closeHeader = "\u{1F534} \u5E73\u4ED3\u79BB\u573A Position Closed";
-    closePriceLabel = "\u{1F4CA} \u5E73\u4ED3\u4EF7\u683C Close Price";
-  }
-
-  const dir = dirLabelBranded(p.direction);
-
-  // Calculate pips from entry to close
-  const pipsLine = openPrice > 0 && p.price > 0 && p.direction
-    ? `\u{1F4CA} Pips: <b>${formatPips(calculatePips(openPrice, p.price, p.symbol, p.direction))}</b>`
-    : null;
-
-  return [
-    `<b>${closeHeader}</b>`,
-    "",
-    `<b>${symbolLabel(p.symbol)}</b>`,
-    `<b>${dir}</b>`,
-    "",
-    openPrice > 0 ? `\u{1F4CA} \u5F00\u4ED3\u4EF7\u683C Entry Price: <b>${formatPrice(openPrice)}</b>` : null,
-    `${closePriceLabel}: <b>${formatPrice(p.price)}</b>`,
-    pipsLine,
-    `\u{1F4CC} \u5E73\u4ED3\u624B\u6570 Closed Volume: <b>${p.volume.toFixed(2)}</b>${closePercent ? ` (${closePercent}%)` : ""}`,
-    totalBeforeClose > 0 ? `\u{1F4CC} \u603B\u624B\u6570 Total Volume: ${totalBeforeClose.toFixed(2)}` : null,
-    "",
-    `\u23F0 \u65F6\u95F4 Time: ${formatTime(p.occurred_at)}`,
-    p.position_id ? `\u{1F4CA} \u5355\u53F7 Position: ${p.position_id}` : null,
-    "",
-    DISCLAIMER,
-  ]
-    .filter((line): line is string => line !== null)
-    .join("\n");
+  return formatCutLoss(p, totalBeforeClose);
 }
 
 function formatPendingOrder(
-  _header: string,
   p: TradeEventPayload,
 ): string {
   if (p.event_type === "PENDING_ORDER_CREATED") {
@@ -275,81 +317,59 @@ function formatPendingOrder(
   if (p.event_type === "PENDING_ORDER_UPDATED") {
     return formatPendingOrderUpdated(p);
   }
-
-  const slDisplay = p.sl > 0 ? `<b>${formatPrice(p.sl)}</b>` : "\u2014";
-  const tpDisplay = p.tp > 0 ? `<b>${formatPrice(p.tp)}</b>` : "\u2014";
-
-  let pendingHeader: string;
-  switch (p.event_type) {
-    case "PENDING_ORDER_FILLED":
-      pendingHeader = "\u2705 \u9650\u4EF7\u5355\u5DF2\u6210\u4EA4 Limit Order Filled";
-      break;
-    default:
-      pendingHeader = "\u{1F4CB} \u9650\u4EF7\u5355 Limit Order";
-      break;
-  }
-
-  return [
-    `<b>${pendingHeader}</b>`,
-    "",
-    `<b>${symbolLabel(p.symbol)}</b>`,
-    `<b>${dirLabelLimit(p.direction)}</b>`,
-    "",
-    `\u{1F4CA} \u5165\u573A\u4EF7\u683C Entry Price: <b>${formatPrice(p.price)}</b>`,
-    `\u274C \u9632\u5B88 Stop Loss: ${slDisplay}`,
-    `\u{1F3AF} \u6700\u7EC8\u76EE\u6807 Final Take Profit: ${tpDisplay}`,
-    "",
-    `\u{1F4CC} \u624B\u6570 Volume: ${p.volume.toFixed(2)}`,
-    `\u23F0 \u65F6\u95F4 Time: ${formatTime(p.occurred_at)}`,
-    p.order_ticket ? `\u{1F4CA} \u8BA2\u5355 Order: ${p.order_ticket}` : null,
-    "",
-    DISCLAIMER,
-  ]
-    .filter((line): line is string => line !== null)
-    .join("\n");
+  return formatRyanEntrySignal(p, pendingOrderKind(p), true);
 }
 
 function formatPendingOrderCancelled(p: TradeEventPayload): string {
-  const slDisplay = p.sl > 0 ? `<b>${formatPrice(p.sl)}</b>` : "\u2014";
-  const tpDisplay = p.tp > 0 ? `<b>${formatPrice(p.tp)}</b>` : "\u2014";
-
-  return [
-    `<b>\u274C \u9650\u4EF7\u53D6\u6D88 Limit Cancelled</b>`,
-    "",
-    `<b>${marketSymbolLabel(p.symbol)}</b>`,
-    `<b>${pendingCancelledDirLabel(p.direction)}</b>`,
-    "",
-    `\u{1F4CA} \u5165\u573A Entry\uFF1A<b>${formatPrice(p.price)}</b>`,
-    `\u274C \u9632\u5B88 SL\uFF1A${slDisplay}`,
-    `\u{1F3AF} \u76EE\u6807 TP\uFF1A${tpDisplay}`,
-    "",
-    `\u{1F4CC} \u624B\u6570 Volume: ${p.volume.toFixed(2)}`,
-    `\u23F0 \u65F6\u95F4 Time: ${formatTime(p.occurred_at)}`,
-    p.order_ticket ? `\u{1F4CA} \u5355\u53F7 Position: ${p.order_ticket}` : null,
-    "",
-    `<i>${MARKET_DISCLAIMER}</i>`,
-  ]
-    .filter((line): line is string => line !== null)
-    .join("\n");
+  return formatPendingOrderChange(p, "cancelled");
 }
 
 function formatPendingOrderUpdated(p: TradeEventPayload): string {
-  const slDisplay = p.sl > 0 ? `<b>${formatPrice(p.sl)}</b>` : "\u2014";
-  const tpDisplay = p.tp > 0 ? `<b>${formatPrice(p.tp)}</b>` : "\u2014";
+  return formatPendingOrderChange(p, "updated");
+}
 
+function pendingChangeLabel(
+  kind: EntryOrderKind,
+  action: "updated" | "cancelled",
+): string {
+  if (action === "updated") {
+    switch (kind) {
+      case "BUY_LIMIT":
+        return "\u{1F4C8} Buy Limit Update \u591A\u5355\u9650\u4EF7\u66F4\u65B0";
+      case "SELL_LIMIT":
+        return "\u{1F4C9} Sell Limit Update \u7A7A\u5355\u9650\u4EF7\u66F4\u65B0";
+      case "BUY_STOP":
+        return "\u{1F4C8} Buy Stop Update \u591A\u5355\u7A81\u7834\u66F4\u65B0";
+      case "SELL_STOP":
+        return "\u{1F4C9} Sell Stop Update \u7A7A\u5355\u7A81\u7834\u66F4\u65B0";
+    }
+  }
+  switch (kind) {
+    case "BUY_LIMIT":
+      return "\u274C Buy Limit Cancelled \u591A\u5355\u9650\u4EF7\u53D6\u6D88";
+    case "SELL_LIMIT":
+      return "\u274C Sell Limit Cancelled \u7A7A\u5355\u9650\u4EF7\u53D6\u6D88";
+    case "BUY_STOP":
+      return "\u274C Buy Stop Cancelled \u591A\u5355\u7A81\u7834\u53D6\u6D88";
+    case "SELL_STOP":
+      return "\u274C Sell Stop Cancelled \u7A7A\u5355\u7A81\u7834\u53D6\u6D88";
+  }
+}
+
+function formatPendingOrderChange(
+  p: TradeEventPayload,
+  action: "updated" | "cancelled",
+): string {
   return [
-    `<b>\u{1F4DD} \u9650\u4EF7\u5355\u4FEE\u6539 Limit Updated</b>`,
-    "",
     `<b>${marketSymbolLabel(p.symbol)}</b>`,
-    `<b>${pendingCreatedDirLabel(p.direction)}</b>`,
+    `<b>${pendingChangeLabel(pendingOrderKind(p), action)}</b>`,
     "",
-    `\u{1F4CA} \u5165\u573A Entry\uFF1A<b>${formatPrice(p.price)}</b>`,
-    `\u274C \u9632\u5B88 SL\uFF1A${slDisplay}`,
-    `\u{1F3AF} \u76EE\u6807 TP\uFF1A${tpDisplay}`,
+    `Entry \u5165\u573A\uFF1A${formatPrice(p.price)}`,
+    `Stop Loss \u9632\u5B88\uFF1A${formatPrice(p.sl)}`,
+    `Take Profit \u76EE\u6807\uFF1A${formatPrice(p.tp)}`,
+    `Volume \u624B\u6570\uFF1A${formatPositionSize(p.volume)}`,
     "",
-    `\u{1F4CC} \u624B\u6570 Volume: ${p.volume.toFixed(2)}`,
-    `\u23F0 \u65F6\u95F4 Time: ${formatTime(p.occurred_at)}`,
-    p.order_ticket ? `\u{1F4CA} \u5355\u53F7 Position: ${p.order_ticket}` : null,
+    formatTime(p.occurred_at),
     "",
     `<i>${MARKET_DISCLAIMER}</i>`,
   ]
@@ -358,35 +378,13 @@ function formatPendingOrderUpdated(p: TradeEventPayload): string {
 }
 
 function formatPendingOrderCreated(p: TradeEventPayload): string {
-  const slDisplay = p.sl > 0 ? `<b>${formatPrice(p.sl)}</b>` : "\u2014";
-  const tpDisplay = p.tp > 0 ? `<b>${formatPrice(p.tp)}</b>` : "\u2014";
-
-  return [
-    `<b>${marketSymbolLabel(p.symbol)}</b>`,
-    `<b>${pendingCreatedDirLabel(p.direction)}</b>`,
-    "",
-    `\u{1F4CA} \u5165\u573A Entry\uFF1A<b>${formatPrice(p.price)}</b>`,
-    `\u274C \u9632\u5B88 SL\uFF1A${slDisplay}`,
-    `\u{1F3AF} \u76EE\u6807 TP\uFF1A${tpDisplay}`,
-    "",
-    `\u{1F4CC} \u624B\u6570 Volume: ${p.volume.toFixed(2)}`,
-    `\u23F0 \u65F6\u95F4 Time: ${formatTime(p.occurred_at)}`,
-    p.order_ticket ? `\u{1F4CA} \u5355\u53F7 Position: ${p.order_ticket}` : null,
-    "",
-    `<i>${MARKET_DISCLAIMER}</i>`,
-  ]
-    .filter((line): line is string => line !== null)
-    .join("\n");
+  return formatRyanEntrySignal(p, pendingOrderKind(p));
 }
 
 function formatSLTPModification(
-  _header: string,
   p: TradeEventPayload,
 ): string {
-  const entryPrice = p.open_price ?? p.price;
-  const slDisplay = p.sl > 0 ? `<b>${formatPrice(p.sl)}</b>` : "\u2014";
-  const tpDisplay = p.tp > 0 ? `<b>${formatPrice(p.tp)}</b>` : "\u2014";
-  const dir = dirLabelBranded(p.direction);
+  const entryPrice = p.open_price > 0 ? p.open_price : p.price;
 
   // Determine header based on event type and break-even detection
   const isBreakEven =
@@ -396,33 +394,29 @@ function formatSLTPModification(
      (p.direction === "SELL" && p.sl <= entryPrice));
 
   if (isBreakEven) {
-    return formatBreakEvenSet(p);
+    return hasTp1BreakEvenMove(p)
+      ? formatTp1BreakEvenSet(p)
+      : formatBreakEvenSet(p);
   }
 
-  let modHeader: string;
-  if (p.event_type === "SL_UPDATED" || p.event_type === "SL_AND_TP_UPDATED") {
-    if (p.event_type === "SL_AND_TP_UPDATED") {
-      modHeader = "\u{1F4DD} \u9632\u5B88\u548C\u76EE\u6807\u4FEE\u6539 Stop Loss and Take Profit Edited";
-    } else {
-      modHeader = "\u{1F4DD} \u9632\u5B88\u4FEE\u6539 Stop Loss Edited";
-    }
-  } else {
-    modHeader = "\u{1F4DD} \u76EE\u6807\u4FEE\u6539 Take Profit Edited";
-  }
+  const modHeader = p.event_type === "SL_UPDATED"
+    ? "\u{1F4DD} Stop Loss Update \u9632\u5B88\u66F4\u65B0"
+    : p.event_type === "TP_UPDATED"
+      ? "\u{1F4DD} Take Profit Update \u76EE\u6807\u66F4\u65B0"
+      : "\u{1F4DD} Stop Loss/Take Profit Update \u9632\u5B88\u548C\u76EE\u6807\u66F4\u65B0";
 
   return [
     `<b>${modHeader}</b>`,
     "",
     `<b>${marketSymbolLabel(p.symbol)}</b>`,
-    `<b>${marketDirLabelShort(p.direction)}</b>`,
+    `<b>${approvedDirectionLabel(p.direction)}</b>`,
     "",
-    entryPrice > 0 ? `\u{1F4CA} \u5165\u573A Entry\uFF1A<b>${formatPrice(entryPrice)}</b>` : null,
-    `\u274C \u9632\u5B88 SL\uFF1A${slDisplay}`,
-    `\u{1F3AF} \u76EE\u6807 TP\uFF1A${tpDisplay}`,
+    entryPrice > 0 ? `Entry \u5165\u573A\uFF1A${formatPrice(entryPrice)}` : null,
+    `Stop Loss \u9632\u5B88\uFF1A${p.sl > 0 ? formatPrice(p.sl) : "\u2014"}`,
+    `Take Profit \u76EE\u6807\uFF1A${p.tp > 0 ? formatPrice(p.tp) : "\u2014"}`,
+    `Volume \u624B\u6570\uFF1A${formatPositionSize(p.volume)}`,
     "",
-    `\u{1F4CC} \u624B\u6570 Volume: ${p.volume.toFixed(2)}`,
-    `\u23F0 \u65F6\u95F4 Time: ${formatTime(p.occurred_at)}`,
-    p.position_id ? `\u{1F4CA} \u5355\u53F7 Position: ${p.position_id}` : null,
+    formatTime(p.occurred_at),
     "",
     `<i>${MARKET_DISCLAIMER}</i>`,
   ]
@@ -431,23 +425,19 @@ function formatSLTPModification(
 }
 
 function formatBreakEvenSet(p: TradeEventPayload): string {
-  const entryPrice = p.open_price ?? p.price;
-  const slDisplay = p.sl > 0 ? `<b>${formatPrice(p.sl)}</b>` : "\u2014";
-  const tpDisplay = p.tp > 0 ? `<b>${formatPrice(p.tp)}</b>` : "\u2014";
-
+  const entryPrice = p.open_price > 0 ? p.open_price : p.price;
   return [
-    `<b>\u{1F6E1} \u4FDD\u62A4\u63A8\u4E0A Break-Even Set</b>`,
+    `<b>\u{1F6E1} Break-Even Set \u4FDD\u672C\u8BBE\u7F6E</b>`,
     "",
     `<b>${marketSymbolLabel(p.symbol)}</b>`,
-    `<b>${marketDirLabelShort(p.direction)}</b>`,
+    `<b>${approvedDirectionLabel(p.direction)}</b>`,
     "",
-    entryPrice > 0 ? `\u{1F4CA} \u5165\u573A Entry\uFF1A<b>${formatPrice(entryPrice)}</b>` : null,
-    `\u274C \u9632\u5B88 SL\uFF1A${slDisplay}`,
-    `\u{1F3AF} \u76EE\u6807 TP\uFF1A${tpDisplay}`,
+    entryPrice > 0 ? `Entry \u5165\u573A\uFF1A${formatPrice(entryPrice)}` : null,
+    `Stop Loss \u9632\u5B88\uFF1A${formatPrice(p.sl)}`,
+    `Take Profit \u76EE\u6807\uFF1A${formatPrice(p.tp)}`,
+    `Volume \u624B\u6570\uFF1A${formatPositionSize(p.volume)}`,
     "",
-    `\u{1F4CC} \u624B\u6570 Volume: ${p.volume.toFixed(2)}`,
-    `\u23F0 \u65F6\u95F4 Time: ${formatTime(p.occurred_at)}`,
-    p.position_id ? `\u{1F4CA} \u5355\u53F7 Position: ${p.position_id}` : null,
+    formatTime(p.occurred_at),
     "",
     `<i>${MARKET_DISCLAIMER}</i>`,
   ]
@@ -455,28 +445,81 @@ function formatBreakEvenSet(p: TradeEventPayload): string {
     .join("\n");
 }
 
-function formatBreakEvenHit(p: TradeEventPayload): string {
-  const openPrice = p.open_price ?? 0;
-  const rawTotalVol = p.total_volume ?? 0;
-  const totalVol = rawTotalVol > 0 ? rawTotalVol : p.volume;
-  const closePercent = totalVol > 0
-    ? ((p.volume / totalVol) * 100).toFixed(0)
-    : null;
-  const volumeValue =
-    `${p.volume.toFixed(2)}/${totalVol.toFixed(2)}${closePercent ? ` (${closePercent}%)` : ""}`;
-
+function formatTp1BreakEvenSet(p: TradeEventPayload): string {
+  const entryPrice = p.open_price > 0 ? p.open_price : p.price;
   return [
-    `<b>\u{1F6E1} \u4FDD\u62A4\u79BB\u573A Break-Even Hit</b>`,
+    `<b>\u{1F4B5} TP1: Stop Loss to Break-Even \u6B62\u76C8\u4E00\uFF1A\u4FDD\u672C\u62C9\u4E0A</b>`,
     "",
     `<b>${marketSymbolLabel(p.symbol)}</b>`,
-    `<b>${marketDirLabelShort(p.direction)}</b>`,
+    `<b>${approvedDirectionLabel(p.direction)}</b>`,
     "",
-    openPrice > 0 ? `\u{1F4CA} \u5165\u573A Entry\uFF1A<b>${formatPrice(openPrice)}</b>` : null,
-    `\u{1F6E1} \u4FDD\u62A4 BE\uFF1A<b>${formatPrice(p.price)}</b>`,
+    entryPrice > 0 ? `Entry \u5165\u573A\uFF1A${formatPrice(entryPrice)}` : null,
+    `Stop Loss \u9632\u5B88\uFF1A${formatPrice(p.sl)}`,
+    `Take Profit \u76EE\u6807\uFF1A${formatPrice(p.tp)}`,
+    `Volume \u624B\u6570\uFF1A${formatPositionSize(p.volume)}`,
     "",
-    `\u{1F4CC} \u624B\u6570 Volume: <b>${volumeValue}</b>`,
-    `\u23F0 \u65F6\u95F4 Time: ${formatTime(p.occurred_at)}`,
-    p.position_id ? `\u{1F4CA} \u5355\u53F7 Position: ${p.position_id}` : null,
+    formatTime(p.occurred_at),
+    "",
+    `<i>${MARKET_DISCLAIMER}</i>`,
+  ]
+    .filter((line): line is string => line !== null)
+    .join("\n");
+}
+
+function hasTp1BreakEvenMove(p: TradeEventPayload): boolean {
+  const favorablePips = calculateBreakEvenProtectionPips(p);
+  return favorablePips !== null && favorablePips > TP1_BE_MIN_FLOATING_PIPS;
+}
+
+function calculateBreakEvenProtectionPips(
+  p: TradeEventPayload,
+): number | null {
+  const entryPrice = p.open_price > 0 ? p.open_price : p.price;
+  if (entryPrice <= 0 || !p.direction) return null;
+  const candidates = [
+    p.market_price ?? 0,
+    p.price ?? 0,
+    p.direction === "BUY" ? (p.mfe_high ?? 0) : (p.mfe_low ?? 0),
+  ].filter((value) => value > 0);
+  if (candidates.length === 0) return null;
+  const favorablePrice = p.direction === "BUY"
+    ? Math.max(...candidates)
+    : Math.min(...candidates);
+  return calculatePips(entryPrice, favorablePrice, p.symbol, p.direction);
+}
+
+function formatBreakEvenHit(
+  p: TradeEventPayload,
+  originalPositionVolume?: number | null,
+): string {
+  const openPrice = p.open_price ?? 0;
+  const originalVolume = resolveOriginalVolume(p, originalPositionVolume);
+  const mfeLine = formatMfeLine(p);
+  const pipsValue = openPrice > 0 && p.price > 0 && p.direction
+    ? formatPips(calculatePips(openPrice, p.price, p.symbol, p.direction))
+    : null;
+
+  return [
+    `<b>\u{1F6E1} Break-Even Hit \u4FDD\u672C\u79BB\u573A</b>`,
+    "",
+    `<b>${marketSymbolLabel(p.symbol)}</b>`,
+    `<b>${approvedDirectionLabel(p.direction)}</b>`,
+    "",
+    openPrice > 0 ? `Entry \u5165\u573A\uFF1A${formatPrice(openPrice)}` : null,
+    `Stop Loss \u9632\u5B88\uFF1A${formatPrice(p.sl > 0 ? p.sl : p.price)}`,
+    `Take Profit \u76EE\u6807\uFF1A${formatPrice(p.tp)}`,
+    `Volume \u624B\u6570\uFF1A${formatPositionSize(originalVolume)}`,
+    "",
+    `Closed Price \u5E73\u4ED3\u4EF7\uFF1A${formatPrice(p.price)}`,
+    pipsValue
+      ? `PIPS \u76C8\u5229\u70B9\uFF1A${pipsValue} PIPS${
+        pipsValue.startsWith("-") ? " (Slippage \u6ED1\u70B9)" : ""
+      }`
+      : null,
+    mfeLine,
+    `Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A100% \u5168\u90E8`,
+    "",
+    formatTime(p.occurred_at),
     "",
     `<i>${MARKET_DISCLAIMER}</i>`,
   ]
@@ -488,40 +531,41 @@ function formatPartialClose(
   p: TradeEventPayload,
   isProfitable: boolean | null,
   totalBeforeClose: number,
-  closePercent: string | null,
 ): string {
   const openPrice = p.open_price ?? 0;
-  const pipsLine = openPrice > 0 && p.price > 0 && p.direction
-    ? `\u{1F4CA} Pips: <b>${formatPips(calculatePips(openPrice, p.price, p.symbol, p.direction))}</b>`
-    : null;
-
-  let closeHeader: string;
-  let closePriceLabel: string;
-  if (isProfitable === true) {
-    closeHeader = "\u{1F4B5} \u6536\u90E8\u5206\u5229\u6DA6 Partial Take Profit";
-    closePriceLabel = "\u{1F4B5} \u5E73\u4ED3\u4EF7\u683C Closed Price";
-  } else if (isProfitable === false) {
-    closeHeader = "\u{1F4C9} \u90E8\u5206\u6B62\u635F\u79BB\u573A Partial Stop Loss";
-    closePriceLabel = "\u{1F4C9} \u5E73\u4ED3\u4EF7\u683C Closed Price";
-  } else {
-    closeHeader = "\u{1F4CA} \u90E8\u5206\u5E73\u4ED3 Partial Close";
-    closePriceLabel = "\u{1F4CA} \u5E73\u4ED3\u4EF7\u683C Closed Price";
+  const pips =
+    openPrice > 0 && p.price > 0 && p.direction
+      ? calculatePips(openPrice, p.price, p.symbol, p.direction)
+      : null;
+  const tier = pips === null ? null : classifyPersonalTpTier(pips);
+  if (isProfitable === true && pips !== null && tier !== null) {
+    return formatTieredPartialProfit(
+      p,
+      totalBeforeClose,
+      pips,
+      tier,
+      p.raw?.["tp1_be_confirmed"] === true,
+    );
   }
-
   return [
-    `<b>${closeHeader}</b>`,
+    `<b>\u274C Partial Stop Loss \u90E8\u5206\u6B62\u635F</b>`,
     "",
     `<b>${marketSymbolLabel(p.symbol)}</b>`,
-    `<b>${marketDirLabelShort(p.direction)}</b>`,
+    `<b>${approvedDirectionLabel(p.direction)}</b>`,
     "",
-    openPrice > 0 ? `\u{1F4CA} \u5165\u573A Entry\uFF1A<b>${formatPrice(openPrice)}</b>` : null,
-    `${closePriceLabel}: <b>${formatPrice(p.price)}</b>`,
-    pipsLine,
+    openPrice > 0 ? `Entry \u5165\u573A\uFF1A${formatPrice(openPrice)}` : null,
+    `Stop Loss \u9632\u5B88\uFF1A${formatPrice(p.sl)}`,
+    `Take Profit \u76EE\u6807\uFF1A${formatPrice(p.tp)}`,
+    `Volume \u624B\u6570\uFF1A${formatPositionSize(totalBeforeClose)}`,
     "",
-    `\u{1F4CC} \u5E73\u4ED3\u624B\u6570 Closed Volume: ${p.volume.toFixed(2)}${closePercent ? ` (${closePercent}%)` : ""}`,
-    totalBeforeClose > 0 ? `\u{1F4CC} \u603B\u624B\u6570 Total Volume: ${totalBeforeClose.toFixed(2)}` : null,
-    `\u23F0 \u65F6\u95F4 Time: ${formatTime(p.occurred_at)}`,
-    p.position_id ? `\u{1F4CA} \u5355\u53F7 Position: ${p.position_id}` : null,
+    `Closed Price \u5E73\u4ED3\u4EF7\uFF1A${formatPrice(p.price)}`,
+    pips !== null ? `PIPS \u76C8\u5229\u70B9\uFF1A${formatPips(pips)} PIPS` : null,
+    `Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A${formatClosedPercentage(
+      p.volume,
+      totalBeforeClose,
+    )}`,
+    "",
+    formatTime(p.occurred_at),
     "",
     `<i>${MARKET_DISCLAIMER}</i>`,
   ]
@@ -529,32 +573,42 @@ function formatPartialClose(
     .join("\n");
 }
 
-function formatStopLossHit(p: TradeEventPayload): string {
+function formatTieredPartialProfit(
+  p: TradeEventPayload,
+  originalVolume: number,
+  pips: number,
+  tier: PersonalTpTier,
+  breakEvenConfirmed: boolean,
+): string {
   const openPrice = p.open_price ?? 0;
-  const rawTotalVol = p.total_volume ?? 0;
-  const totalVol = rawTotalVol > 0 ? rawTotalVol : p.volume;
-  const closePercent = totalVol > 0
-    ? ((p.volume / totalVol) * 100).toFixed(0)
-    : null;
-  const volumeValue =
-    `${p.volume.toFixed(2)}/${totalVol.toFixed(2)}${closePercent ? ` (${closePercent}%)` : ""}`;
-  const pipsLine = openPrice > 0 && p.price > 0 && p.direction
-    ? `\u{1F4CA} Pips: <b>${formatPips(calculatePips(openPrice, p.price, p.symbol, p.direction))}</b>`
-    : null;
-
+  const tierHeader: Record<PersonalTpTier, string> = {
+    1: breakEvenConfirmed
+      ? "\u{1F4B5} TP1: Partial Take Profit, Stop Loss to Break-Even \u6B62\u76C8\u4E00\uFF1A\u90E8\u5206\u6B62\u76C8\uFF0C\u4FDD\u672C\u62C9\u4E0A"
+      : "\u{1F4B5} TP1: Partial Take Profit \u6B62\u76C8\u4E00\uFF1A\u90E8\u5206\u6B62\u76C8",
+    2: "\u{1F4A1} TP2: Partial Take Profit \u6B62\u76C8\u4E8C\uFF1A\u90E8\u5206\u6B62\u76C8",
+    3: "\u{1F4B0} TP3: Partial Take Profit \u6B62\u76C8\u4E09\uFF1A\u90E8\u5206\u6B62\u76C8",
+    4: "\u{1F48E} TP4: Partial Take Profit \u6B62\u76C8\u56DB\uFF1A\u90E8\u5206\u6B62\u76C8",
+    5: "\u{1F3AF} TP5: Partial Take Profit \u6B62\u76C8\u4E94\uFF1A\u90E8\u5206\u6B62\u76C8",
+  };
   return [
-    `<b>\u274C \u6B62\u635F\u79BB\u573A Stop Loss Hit</b>`,
+    `<b>${tierHeader[tier]}</b>`,
     "",
     `<b>${marketSymbolLabel(p.symbol)}</b>`,
-    `<b>${marketDirLabelShort(p.direction)}</b>`,
+    `<b>${approvedDirectionLabel(p.direction)}</b>`,
     "",
-    openPrice > 0 ? `\u{1F4CA} \u5165\u573A Entry\uFF1A<b>${formatPrice(openPrice)}</b>` : null,
-    `\u274C \u6B62\u635F SL\uFF1A<b>${formatPrice(p.price)}</b>`,
-    pipsLine,
+    `Entry \u5165\u573A\uFF1A${formatPrice(openPrice)}`,
+    `Stop Loss \u9632\u5B88\uFF1A${formatPrice(p.sl)}`,
+    `Take Profit \u76EE\u6807\uFF1A${formatPrice(p.tp)}`,
+    `Volume \u624B\u6570\uFF1A${formatPositionSize(originalVolume)}`,
     "",
-    `\u{1F4CC} \u624B\u6570 Volume: <b>${volumeValue}</b>`,
-    `\u23F0 \u65F6\u95F4 Time: ${formatTime(p.occurred_at)}`,
-    p.position_id ? `\u{1F4CA} \u5355\u53F7 Position: ${p.position_id}` : null,
+    `Closed Price \u5E73\u4ED3\u4EF7\uFF1A${formatPrice(p.price)}`,
+    `PIPS \u76C8\u5229\u70B9\uFF1A${formatPips(pips)} PIPS`,
+    `Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A${formatClosedPercentage(
+      p.volume,
+      originalVolume,
+    )}`,
+    "",
+    formatTime(p.occurred_at),
     "",
     `<i>${MARKET_DISCLAIMER}</i>`,
   ]
@@ -562,32 +616,247 @@ function formatStopLossHit(p: TradeEventPayload): string {
     .join("\n");
 }
 
-function formatTakeProfitHit(p: TradeEventPayload): string {
+function formatClosedPercentage(
+  closedVolume: number,
+  originalVolume: number,
+): string {
+  if (originalVolume <= 0) return "\u2014";
+  const percentage = (closedVolume / originalVolume) * 100;
+  const display = Number(percentage.toFixed(2)).toString();
+  const commonFractions: Array<[number, string]> = [
+    [12.5, "\u516B\u5206\u4E4B\u4E00"],
+    [25, "\u56DB\u5206\u4E4B\u4E00"],
+    [50, "\u4E00\u534A"],
+    [75, "\u56DB\u5206\u4E4B\u4E09"],
+    [100, "\u5168\u90E8"],
+  ];
+  const chinese = commonFractions.find(
+    ([value]) => Math.abs(percentage - value) < 0.01,
+  )?.[1];
+  return `${display}%${chinese ? ` ${chinese}` : ""}`;
+}
+
+function formatMfeLine(p: TradeEventPayload): string | null {
+  const roundedPips = calculateRoundedMfePips(
+    p.mfe_low ?? 0,
+    p.mfe_high ?? 0,
+    p.symbol,
+  );
+  return roundedPips === null
+    ? null
+    : `Total PIPS \u603B\u76C8\u5229\u70B9\uFF1A+${roundedPips} PIPS`;
+}
+
+function resolveOriginalVolume(
+  p: TradeEventPayload,
+  originalPositionVolume?: number | null,
+): number {
+  if (originalPositionVolume && originalPositionVolume > 0) {
+    return originalPositionVolume;
+  }
+  const totalVolume = p.total_volume ?? 0;
+  return totalVolume > 0 ? totalVolume : p.volume;
+}
+
+function formatTerminalLoss(
+  p: TradeEventPayload,
+  title: string,
+  originalPositionVolume?: number | null,
+): string {
   const openPrice = p.open_price ?? 0;
-  const rawTotalVol = p.total_volume ?? 0;
-  const totalVol = rawTotalVol > 0 ? rawTotalVol : p.volume;
-  const closePercent = totalVol > 0
-    ? ((p.volume / totalVol) * 100).toFixed(0)
-    : null;
-  const volumeValue =
-    `${p.volume.toFixed(2)}/${totalVol.toFixed(2)}${closePercent ? ` (${closePercent}%)` : ""}`;
-  const pipsLine = openPrice > 0 && p.price > 0 && p.direction
-    ? `\u{1F4CA} Pips: <b>${formatPips(calculatePips(openPrice, p.price, p.symbol, p.direction))}</b>`
+  const originalVolume = resolveOriginalVolume(p, originalPositionVolume);
+  const pipsValue = openPrice > 0 && p.price > 0 && p.direction
+    ? formatPips(calculatePips(openPrice, p.price, p.symbol, p.direction))
     : null;
 
   return [
-    `<b>\u{1F3C6} \u6B62\u76C8\u79BB\u573A Take Profit Hit</b>`,
+    `<b>${title}</b>`,
     "",
     `<b>${marketSymbolLabel(p.symbol)}</b>`,
-    `<b>${marketDirLabelShort(p.direction)}</b>`,
+    `<b>${approvedDirectionLabel(p.direction)}</b>`,
     "",
-    openPrice > 0 ? `\u{1F4CA} \u5165\u573A Entry\uFF1A<b>${formatPrice(openPrice)}</b>` : null,
-    `\u{1F3AF} \u76EE\u6807 TP\uFF1A<b>${formatPrice(p.price)}</b>`,
-    pipsLine,
+    openPrice > 0 ? `Entry \u5165\u573A\uFF1A${formatPrice(openPrice)}` : null,
+    `Stop Loss \u9632\u5B88\uFF1A${formatPrice(p.sl)}`,
+    `Take Profit \u76EE\u6807\uFF1A${formatPrice(p.tp)}`,
+    `Volume \u624B\u6570\uFF1A${formatPositionSize(originalVolume)}`,
     "",
-    `\u{1F4CC} \u624B\u6570 Volume\uFF1A<b>${volumeValue}</b>`,
-    `\u23F0 \u65F6\u95F4 Time\uFF1A${formatTime(p.occurred_at)}`,
-    p.position_id ? `\u{1F4CA} \u5355\u53F7 Position\uFF1A${p.position_id}` : null,
+    `Closed Price \u5E73\u4ED3\u4EF7\uFF1A${formatPrice(p.price)}`,
+    pipsValue ? `PIPS \u76C8\u5229\u70B9\uFF1A${pipsValue} PIPS` : null,
+    `Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A100% \u5168\u90E8`,
+    "",
+    formatTime(p.occurred_at),
+    "",
+    `<i>${MARKET_DISCLAIMER}</i>`,
+  ]
+    .filter((line): line is string => line !== null)
+    .join("\n");
+}
+
+function formatStopLossHit(
+  p: TradeEventPayload,
+  originalPositionVolume?: number | null,
+): string {
+  const layers = parseStopLossLayers(p);
+  if (layers.length > 1) {
+    if (isCombinedBreakEvenHit(p, layers)) {
+      return formatCombinedBreakEvenHit(p, layers);
+    }
+    return formatCombinedStopLossHit(p, layers);
+  }
+  return formatTerminalLoss(
+    p,
+    "\u274C Stop Loss Hit \u6B62\u635F\u79BB\u573A",
+    originalPositionVolume,
+  );
+}
+
+interface StopLossLayer {
+  readonly entry: number;
+  readonly volume: number;
+}
+
+function parseStopLossLayers(p: TradeEventPayload): StopLossLayer[] {
+  const rawLayers = p.raw?.["stop_loss_layers"];
+  if (!Array.isArray(rawLayers)) return [];
+  return rawLayers.flatMap((value) => {
+    if (!value || typeof value !== "object") return [];
+    const entry = Number((value as Record<string, unknown>)["entry"]);
+    const volume = Number((value as Record<string, unknown>)["volume"]);
+    return entry > 0 && volume > 0 ? [{ entry, volume }] : [];
+  });
+}
+
+function formatCombinedStopLossHit(
+  p: TradeEventPayload,
+  layers: readonly StopLossLayer[],
+): string {
+  return formatCombinedLayerTerminalExit(
+    p,
+    layers,
+    "\u274C Stop Loss Hit \u6B62\u635F\u79BB\u573A",
+    false,
+  );
+}
+
+function formatCombinedBreakEvenHit(
+  p: TradeEventPayload,
+  layers: readonly StopLossLayer[],
+): string {
+  return formatCombinedLayerTerminalExit(
+    p,
+    layers,
+    "\u{1F6E1} Break-Even Hit \u4FDD\u672C\u79BB\u573A",
+    true,
+  );
+}
+
+function formatCombinedLayerTerminalExit(
+  p: TradeEventPayload,
+  layers: readonly StopLossLayer[],
+  title: string,
+  includeMfe: boolean,
+): string {
+  const layerLines = layers.flatMap((layer, index) => [
+    `${index === 0 ? "1st Entry" : "Additional Entry"} \u5165\u573A\uFF1A${
+      formatPrice(layer.entry)
+    }`,
+    `Stop Loss \u9632\u5B88\uFF1A${formatPrice(p.sl)}`,
+    `Take Profit \u76EE\u6807\uFF1A${formatPrice(p.tp)}`,
+    `Volume \u624B\u6570\uFF1A${formatPositionSize(layer.volume)}`,
+    "",
+  ]);
+  const layerPips = p.direction
+    ? layers.map((layer) =>
+        `${formatPips(calculatePips(
+          layer.entry,
+          p.price,
+          p.symbol,
+          p.direction!,
+        ))} PIPS`
+      ).join(" & ")
+    : null;
+
+  return [
+    `<b>${title}</b>`,
+    "",
+    `<b>${marketSymbolLabel(p.symbol)}</b>`,
+    `<b>${approvedDirectionLabel(p.direction)}</b>`,
+    "",
+    ...layerLines,
+    `Closed Price \u5E73\u4ED3\u4EF7\uFF1A${formatPrice(p.price)}`,
+    layerPips ? `PIPS \u76C8\u5229\u70B9\uFF1A${layerPips}` : null,
+    includeMfe ? formatMfeLine(p) : null,
+    `Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A100% \u5168\u90E8`,
+    "",
+    formatTime(p.occurred_at),
+    "",
+    `<i>${MARKET_DISCLAIMER}</i>`,
+  ]
+    .filter((line): line is string => line !== null)
+    .join("\n");
+}
+
+function isCombinedBreakEvenHit(
+  p: TradeEventPayload,
+  layers: readonly StopLossLayer[],
+): boolean {
+  if (!p.direction || p.price <= 0) return false;
+  const totalVolume = layers.reduce((sum, layer) => sum + layer.volume, 0);
+  if (totalVolume <= 0) return false;
+  const weightedPips = layers.reduce((sum, layer) => {
+    return sum + (
+      calculatePips(layer.entry, p.price, p.symbol, p.direction!) *
+      layer.volume
+    );
+  }, 0) / totalVolume;
+  return Math.abs(weightedPips) <= BE_TOLERANCE_PIPS;
+}
+
+function formatCutLoss(
+  p: TradeEventPayload,
+  originalPositionVolume?: number | null,
+): string {
+  return formatTerminalLoss(
+    p,
+    "\u2702\uFE0F Cut Loss \u63D0\u524D\u6B62\u635F",
+    originalPositionVolume,
+  );
+}
+
+function formatTakeProfitHit(
+  p: TradeEventPayload,
+  originalPositionVolume?: number,
+): string {
+  const openPrice = p.open_price ?? 0;
+  const rawTotalVol = p.total_volume ?? 0;
+  const originalVolume = originalPositionVolume && originalPositionVolume > 0
+    ? originalPositionVolume
+    : rawTotalVol > 0
+      ? rawTotalVol
+      : p.volume;
+  const pipsValue = openPrice > 0 && p.price > 0 && p.direction
+    ? formatPips(calculatePips(openPrice, p.price, p.symbol, p.direction))
+    : null;
+
+  return [
+    `<b>\u{1F3C6} Full TP Hit \u5168\u90E8\u6B62\u76C8</b>`,
+    "",
+    `<b>${marketSymbolLabel(p.symbol)}</b>`,
+    `<b>${approvedDirectionLabel(p.direction)}</b>`,
+    "",
+    openPrice > 0 ? `Entry \u5165\u573A\uFF1A${formatPrice(openPrice)}` : null,
+    `Stop Loss \u9632\u5B88\uFF1A${formatPrice(p.sl)}`,
+    `Take Profit \u76EE\u6807\uFF1A${formatPrice(p.tp > 0 ? p.tp : p.price)}`,
+    `Volume \u624B\u6570\uFF1A${formatPositionSize(originalVolume)}`,
+    "",
+    `Closed Price \u5E73\u4ED3\u4EF7\uFF1A${formatPrice(p.price)}`,
+    pipsValue ? `PIPS \u76C8\u5229\u70B9\uFF1A${pipsValue} PIPS` : null,
+    formatMfeLine(p),
+    `Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A${
+      formatClosedPercentage(p.volume, originalVolume)
+    }`,
+    "",
+    formatTime(p.occurred_at),
     "",
     `<i>${MARKET_DISCLAIMER}</i>`,
   ]
@@ -596,8 +865,8 @@ function formatTakeProfitHit(p: TradeEventPayload): string {
 }
 
 function formatSLTPTriggered(
-  _header: string,
   p: TradeEventPayload,
+  originalPositionVolume?: number | null,
 ): string {
   const isSL = p.event_type === "STOP_LOSS_TRIGGERED";
   const openPrice = p.open_price ?? 0;
@@ -611,56 +880,17 @@ function formatSLTPTriggered(
     });
 
   if (isSL && !isBreakEvenHit) {
-    return formatStopLossHit(p);
+    return formatStopLossHit(p, originalPositionVolume);
   }
   if (!isSL) {
-    return formatTakeProfitHit(p);
+    return formatTakeProfitHit(
+      p,
+      originalPositionVolume ?? undefined,
+    );
   }
   if (isBreakEvenHit) {
-    return formatBreakEvenHit(p);
+    return formatBreakEvenHit(p, originalPositionVolume);
   }
 
-  let triggerHeader: string;
-  let closePriceLabel: string;
-  if (isBreakEvenHit) {
-    triggerHeader = "\u{1F6E1} \u4FDD\u62A4\u89E6\u53D1 Break-Even Hit";
-    closePriceLabel = "\u{1F6E1} \u5E73\u4ED3\u4EF7\u683C Break-Even";
-  } else if (isSL) {
-    triggerHeader = "\u274C \u6B62\u635F\u79BB\u573A Stop Loss Hit";
-    closePriceLabel = "\u274C \u5E73\u4ED3\u4EF7\u683C Stop Loss";
-  } else {
-    triggerHeader = "\u{1F3C6} \u6B62\u76C8\u79BB\u573A Take Profit Hit";
-    closePriceLabel = "\u{1F3AF} \u5E73\u4ED3\u4EF7\u683C Take Profit";
-  }
-  const rawTotalVol = p.total_volume ?? 0;
-  const totalVol = rawTotalVol > 0 ? rawTotalVol : p.volume;
-  const closePercent = totalVol > 0
-    ? ((p.volume / totalVol) * 100).toFixed(0)
-    : null;
-  const dir = dirLabelBranded(p.direction);
-
-  // Calculate pips from entry to close
-  const pipsLine = openPrice > 0 && p.price > 0 && p.direction
-    ? `\u{1F4CA} Pips: <b>${formatPips(calculatePips(openPrice, p.price, p.symbol, p.direction))}</b>`
-    : null;
-
-  return [
-    `<b>${triggerHeader}</b>`,
-    "",
-    `<b>${symbolLabel(p.symbol)}</b>`,
-    `<b>${dir}</b>`,
-    "",
-    openPrice > 0 ? `\u{1F4CA} \u5F00\u4ED3\u4EF7\u683C Entry Price: <b>${formatPrice(openPrice)}</b>` : null,
-    `${closePriceLabel}: <b>${formatPrice(p.price)}</b>`,
-    pipsLine,
-    `\u{1F4CC} \u5E73\u4ED3\u624B\u6570 Closed Volume: <b>${p.volume.toFixed(2)}</b>${closePercent ? ` (${closePercent}%)` : ""}`,
-    totalVol > 0 ? `\u{1F4CC} \u603B\u624B\u6570 Total Volume: ${totalVol.toFixed(2)}` : null,
-    "",
-    `\u23F0 \u65F6\u95F4 Time: ${formatTime(p.occurred_at)}`,
-    p.position_id ? `\u{1F4CA} \u5355\u53F7 Position: ${p.position_id}` : null,
-    "",
-    DISCLAIMER,
-  ]
-    .filter((line): line is string => line !== null)
-    .join("\n");
+  return formatCutLoss(p, originalPositionVolume);
 }

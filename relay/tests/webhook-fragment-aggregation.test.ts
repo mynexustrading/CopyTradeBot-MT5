@@ -25,6 +25,23 @@ describe("Broker Fragment Aggregation", () => {
       .send(body);
   }
 
+  class StubDiscordService {
+    readonly sentMessages: string[] = [];
+    readonly editedMessages: { messageId: string; text: string }[] = [];
+    private counter = 10_000;
+
+    async sendMessage(text: string): Promise<string> {
+      this.sentMessages.push(text);
+      return `discord-${this.counter++}`;
+    }
+
+    async editMessage(messageId: string, text: string): Promise<void> {
+      this.editedMessages.push({ messageId, text });
+      const index = Number(messageId.replace("discord-", "")) - 10_000;
+      if (index >= 0) this.sentMessages[index] = text;
+    }
+  }
+
   it("collapses a 2.00-lot TP fill split into 2x1.00 fragments into one Telegram message", async () => {
     // Fragment 1 — broker fills 1.00 of 2.00 at TP
     const frag1 = buildPayload({
@@ -63,8 +80,10 @@ describe("Broker Fragment Aggregation", () => {
     expect(telegram.sentMessages).toHaveLength(1);
     expect(telegram.editedMessages).toHaveLength(1);
 
-    // The visible content must reflect the combined 2.00 lot close.
-    expect(telegram.sentMessages[0]).toContain("2.00");
+    // The visible content reflects the full original position without
+    // disclosing Ryan's actual lot size.
+    expect(telegram.sentMessages[0]).toContain("100% \u6B63\u5E38");
+    expect(telegram.sentMessages[0]).toContain("Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A100%");
     // Second response should reuse the first message_id.
     expect(r2.body.message_id).toBe(r1.body.message_id);
   });
@@ -88,7 +107,8 @@ describe("Broker Fragment Aggregation", () => {
     }
     expect(telegram.sentMessages).toHaveLength(1);
     expect(telegram.editedMessages).toHaveLength(2);
-    expect(telegram.sentMessages[0]).toContain("1.50");
+    expect(telegram.sentMessages[0]).toContain("75% \u56DB\u5206\u4E4B\u4E09");
+    expect(telegram.sentMessages[0]).toContain("Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A100%");
   });
 
   it("does NOT aggregate close events across different positions", async () => {
@@ -118,7 +138,64 @@ describe("Broker Fragment Aggregation", () => {
     expect(telegram.editedMessages).toHaveLength(0);
   });
 
-  it("does NOT aggregate open events (only close family)", async () => {
+  it("combines layered positions that hit the same Stop Loss", async () => {
+    const firstLayer = buildPayload({
+      event_type: "STOP_LOSS_TRIGGERED",
+      direction: "BUY",
+      symbol: "XAUUSD",
+      volume: 2,
+      price: 4161.95,
+      open_price: 4171,
+      sl: 4162,
+      total_volume: 2,
+      position_id: "LAYER-SL-A",
+      deal_ticket: "layer-sl-a",
+      idempotency_key: "acct|layer-sl-a",
+      reason: "SL",
+    });
+    const secondLayer = buildPayload({
+      event_type: "STOP_LOSS_TRIGGERED",
+      direction: "BUY",
+      symbol: "XAUUSD",
+      volume: 2,
+      price: 4161.95,
+      open_price: 4165,
+      sl: 4162,
+      total_volume: 2,
+      position_id: "LAYER-SL-B",
+      deal_ticket: "layer-sl-b",
+      idempotency_key: "acct|layer-sl-b",
+      reason: "SL",
+    });
+
+    const first = await post(firstLayer);
+    const second = await post(secondLayer);
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(telegram.sentMessages).toHaveLength(1);
+    expect(telegram.editedMessages).toHaveLength(1);
+    expect(telegram.sentStickers).toHaveLength(1);
+    expect(telegram.sentMessages[0]).toContain("Stop Loss Hit");
+    expect(telegram.sentMessages[0]).toContain(
+      "1st Entry \u5165\u573A\uFF1A4171.00",
+    );
+    expect(telegram.sentMessages[0]).toContain(
+      "Additional Entry \u5165\u573A\uFF1A4165.00",
+    );
+    expect(telegram.sentMessages[0].match(
+      /Volume \u624B\u6570\uFF1A100% \u6B63\u5E38/g,
+    )).toHaveLength(2);
+    expect(telegram.sentMessages[0]).toContain(
+      "PIPS \u76C8\u5229\u70B9\uFF1A-90.5 PIPS & -30.5 PIPS",
+    );
+    expect(telegram.sentMessages[0]).toContain(
+      "Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A100% \u5168\u90E8",
+    );
+    expect(second.body.message_id).toBe(first.body.message_id);
+  });
+
+  it("aggregates opening fills from the same MT5 order", async () => {
     const o1 = buildPayload({
       event_type: "POSITION_OPENED",
       direction: "BUY",
@@ -139,12 +216,40 @@ describe("Broker Fragment Aggregation", () => {
     });
     await post(o1);
     await post(o2);
+    expect(telegram.sentMessages).toHaveLength(1);
+    expect(telegram.editedMessages).toHaveLength(1);
+    expect(telegram.sentMessages[0]).toContain("100% \u6B63\u5E38");
+    expect(telegram.sentMessages[0]).not.toContain("Add Buy Position");
+  });
+
+  it("does not aggregate genuine add layers with a different order ticket", async () => {
+    await post(buildPayload({
+      event_type: "POSITION_OPENED",
+      direction: "BUY",
+      volume: 1,
+      position_id: "P-LAYER",
+      order_ticket: "ORDER-1",
+      deal_ticket: "layer-1",
+      idempotency_key: "acct|layer-1",
+    }));
+    await post(buildPayload({
+      event_type: "POSITION_INCREASED",
+      direction: "BUY",
+      volume: 1,
+      position_id: "P-LAYER",
+      order_ticket: "ORDER-2",
+      deal_ticket: "layer-2",
+      idempotency_key: "acct|layer-2",
+    }));
+
     expect(telegram.sentMessages).toHaveLength(2);
+    expect(telegram.editedMessages).toHaveLength(0);
+    expect(telegram.sentMessages[1]).toContain("Add Buy Position");
   });
 
   it("sends only ONE sticker when a BE close arrives as two fragments", async () => {
     // Two fragments of the same BE close, arriving within the aggregation
-    // window. Each fragment on its own resolves to be-out.png. The second
+    // window. Each fragment on its own resolves to the BE sticker. The second
     // fragment must edit the first text message and NOT send a second sticker.
     const frag1 = buildPayload({
       event_type: "STOP_LOSS_TRIGGERED",
@@ -181,8 +286,7 @@ describe("Broker Fragment Aggregation", () => {
     expect(telegram.sentMessages).toHaveLength(1);
     expect(telegram.editedMessages).toHaveLength(1);
     // Critical: exactly one sticker, not two.
-    expect(telegram.sentPhotos).toHaveLength(1);
-    expect(telegram.sentPhotos[0]).toContain("be-out.png");
+    expect(telegram.sentStickers).toHaveLength(1);
   });
 
   it("sends only ONE sticker across 3 partial-close fragments", async () => {
@@ -207,7 +311,7 @@ describe("Broker Fragment Aggregation", () => {
     }
     expect(telegram.sentMessages).toHaveLength(1);
     expect(telegram.editedMessages).toHaveLength(2);
-    expect(telegram.sentPhotos).toHaveLength(1);
+    expect(telegram.sentStickers).toHaveLength(1);
   });
 
   it("promotes a fragmented PARTIAL+CLOSE sequence into a single close message", async () => {
@@ -240,7 +344,66 @@ describe("Broker Fragment Aggregation", () => {
 
     expect(telegram.sentMessages).toHaveLength(1);
     expect(telegram.editedMessages).toHaveLength(1);
-    // Aggregated message should show 2.00 total closed volume.
-    expect(telegram.sentMessages[0]).toContain("2.00");
+    expect(telegram.sentMessages[0]).toContain("100% \u6B63\u5E38");
+    expect(telegram.sentMessages[0]).toContain("Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A100%");
+  });
+
+  it("preserves full MFE and edits Discord when a BE close is broker-split", async () => {
+    const discord = new StubDiscordService();
+    app = createApp({
+      db,
+      webhookSecret: TEST_SECRET,
+      telegram,
+      discord: discord as never,
+    });
+
+    const frag1 = buildPayload({
+      event_type: "STOP_LOSS_TRIGGERED",
+      direction: "SELL",
+      symbol: "XAUUSD",
+      volume: 1,
+      price: 4131.0,
+      open_price: 4131.16,
+      sl: 4130.8,
+      tp: 4111,
+      total_volume: 1,
+      position_id: "P-BE-MFE-FRAG",
+      deal_ticket: "be-mfe-1",
+      idempotency_key: "acct|be-mfe-1",
+      mfe_low: 4126.14,
+      mfe_high: 4132.43,
+      reason: "SL",
+    });
+    const frag2 = buildPayload({
+      event_type: "STOP_LOSS_TRIGGERED",
+      direction: "SELL",
+      symbol: "XAUUSD",
+      volume: 0.5,
+      price: 4131.02,
+      open_price: 4131.16,
+      sl: 4130.8,
+      tp: 4111,
+      total_volume: 0.5,
+      position_id: "P-BE-MFE-FRAG",
+      deal_ticket: "be-mfe-2",
+      idempotency_key: "acct|be-mfe-2",
+      mfe_low: 4131.02,
+      mfe_high: 4131.16,
+      reason: "SL",
+    });
+
+    await post(frag1);
+    await post(frag2);
+
+    expect(telegram.sentMessages).toHaveLength(1);
+    expect(telegram.editedMessages).toHaveLength(1);
+    expect(telegram.sentMessages[0]).toContain(
+      "Total PIPS \u603B\u76C8\u5229\u70B9\uFF1A+65 PIPS",
+    );
+    expect(discord.sentMessages).toHaveLength(1);
+    expect(discord.editedMessages).toHaveLength(1);
+    expect(discord.sentMessages[0]).toContain(
+      "Total PIPS \u603B\u76C8\u5229\u70B9\uFF1A+65 PIPS",
+    );
   });
 });

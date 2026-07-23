@@ -46,3 +46,17 @@ export function formatPips(pips: number): string {
   const sign = pips >= 0 ? "+" : "";
   return `${sign}${pips.toFixed(1)}`;
 }
+
+export function calculateRoundedMfePips(
+  lowestPrice: number,
+  highestPrice: number,
+  symbol: string,
+): number | null {
+  if (
+    lowestPrice <= 0 ||
+    highestPrice <= 0 ||
+    highestPrice < lowestPrice
+  ) return null;
+  const rawPips = pipDistance(lowestPrice, highestPrice, symbol);
+  return Math.round(rawPips / 5) * 5;
+}

@@ -32,6 +32,7 @@ struct NormalizedTradeEventCandidate
    double   prev_tp;
    double   prev_volume;
    double   open_price;
+   double   market_price;
    double   total_volume;
 
    // Direction as string (BUY / SELL)
@@ -74,6 +75,9 @@ struct ClassifiedTradeEvent
    double   sl;
    double   tp;
    double   open_price;
+   double   market_price;
+   double   mfe_low;
+   double   mfe_high;
    double   total_volume;
    string   reason;
    string   comment;
