@@ -1,31 +1,35 @@
 //+------------------------------------------------------------------+
-//| TelegramRelay.mq5 - MT5 EA for trade event relay to Telegram     |
+//| Nexus Personal Signal Relay - personal MT5 trade notifications    |
 //+------------------------------------------------------------------+
-#property copyright "CopyTradeBot"
+#property copyright "Nexus Personal Signal Bot"
 #property link      ""
 #property version   "1.00"
 #property strict
 
-#include <CopyTradeBot/Enums.mqh>
-#include <CopyTradeBot/TradeEventDTO.mqh>
-#include <CopyTradeBot/EventNormalizer.mqh>
-#include <CopyTradeBot/EventClassifier.mqh>
-#include <CopyTradeBot/IdempotencyKeyBuilder.mqh>
-#include <CopyTradeBot/JsonSerializer.mqh>
-#include <CopyTradeBot/WebhookClient.mqh>
-#include <CopyTradeBot/RetryQueue.mqh>
-#include <CopyTradeBot/Logger.mqh>
+#include <NexusPersonalSignalBot/Enums.mqh>
+#include <NexusPersonalSignalBot/TradeEventDTO.mqh>
+#include <NexusPersonalSignalBot/EventNormalizer.mqh>
+#include <NexusPersonalSignalBot/EventClassifier.mqh>
+#include <NexusPersonalSignalBot/IdempotencyKeyBuilder.mqh>
+#include <NexusPersonalSignalBot/JsonSerializer.mqh>
+#include <NexusPersonalSignalBot/WebhookClient.mqh>
+#include <NexusPersonalSignalBot/RetryQueue.mqh>
+#include <NexusPersonalSignalBot/Logger.mqh>
+#include <NexusPersonalSignalBot/MFETracker.mqh>
 
 //--- Input parameters
-input string   InpRelayURL     = "http://192.168.1.232:3000/webhooks/mt5/events";  // Relay webhook URL
+input string   InpRelayURL     = "http://127.0.0.1:3002/webhooks/mt5/events";    // Personal relay webhook URL
 input string   InpWebhookSecret = "nexus";                                       // HMAC shared secret
-input string   InpTerminalID   = "mac-01";                                       // Terminal identifier
+input string   InpTerminalID   = "ryan-personal-mac";                            // Terminal identifier
 input int      InpTimerSeconds = 5;                                            // Retry timer interval (seconds)
+input int      InpMfeTimerMs   = 250;                                          // MFE tick collection interval (ms)
 input int      InpTimeout      = 5000;                                         // HTTP timeout (ms)
 
 //--- Module instances
 CWebhookClient g_webhook;
 CRetryQueue    g_retryQueue;
+CMFETracker    g_mfeTracker;
+ulong          g_lastRetryProcessMs = 0;
 
 //--- Local dedup cache (recent idempotency keys)
 #define DEDUP_CACHE_SIZE 256
@@ -116,7 +120,7 @@ int OnInit()
    g_retryQueue.Init(&g_webhook);
 
    // Start timer for retry queue processing
-   EventSetTimer(InpTimerSeconds);
+   EventSetMillisecondTimer(InpMfeTimerMs);
 
    // Initialize dedup cache
    for(int i = 0; i < DEDUP_CACHE_SIZE; i++)
@@ -124,6 +128,8 @@ int OnInit()
 
    // Initialize SL/TP cache
    InitSLTPCache();
+   g_mfeTracker.Init();
+   g_lastRetryProcessMs = GetTickCount64();
 
    CLogger::Info("EA", StringFormat("Initialized: url=%s terminal=%s timer=%ds",
                                      InpRelayURL, InpTerminalID, InpTimerSeconds));
@@ -136,6 +142,7 @@ int OnInit()
 void OnDeinit(const int reason)
 {
    EventKillTimer();
+   g_mfeTracker.Flush();
    CLogger::Info("EA", StringFormat("Deinitialized: reason=%d queue_depth=%d",
                                      reason, g_retryQueue.Count()));
 }
@@ -145,7 +152,13 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 void OnTimer()
 {
-   g_retryQueue.ProcessRetries();
+   g_mfeTracker.Update();
+   ulong now_ms = GetTickCount64();
+   if(now_ms - g_lastRetryProcessMs >= (ulong)(InpTimerSeconds * 1000))
+   {
+      g_retryQueue.ProcessRetries();
+      g_lastRetryProcessMs = now_ms;
+   }
 }
 
 //+------------------------------------------------------------------+
@@ -188,10 +201,23 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       return;
    }
 
+   if(candidate.position_id > 0 && candidate.has_deal)
+   {
+      g_mfeTracker.CaptureExecution(
+         candidate.position_id,
+         candidate.symbol,
+         candidate.direction,
+         candidate.open_price,
+         candidate.price
+      );
+   }
+
    //--- Step 2b: Update SL/TP cache
    if(candidate.has_position)
    {
-      if(event_type == BE_POSITION_CLOSED)
+      if(event_type == BE_POSITION_CLOSED ||
+         event_type == BE_STOP_LOSS_TRIGGERED ||
+         event_type == BE_TAKE_PROFIT_TRIGGERED)
          RemoveSLTPCache(candidate.position_id);
       else
          UpdateSLTPCache(candidate.position_id, candidate.sl, candidate.tp);
@@ -244,6 +270,11 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       // Non-retryable: log and drop
       CLogger::Error("EA", "Non-retryable failure, dropping: " + idempotency_key);
    }
+
+   if(event_type == BE_POSITION_CLOSED ||
+      event_type == BE_STOP_LOSS_TRIGGERED ||
+      event_type == BE_TAKE_PROFIT_TRIGGERED)
+      g_mfeTracker.Remove(candidate.position_id);
 }
 
 //+------------------------------------------------------------------+
@@ -274,6 +305,10 @@ void BuildClassifiedEvent(ClassifiedTradeEvent &evt,
    evt.sl               = c.sl;
    evt.tp               = c.tp;
    evt.open_price       = c.open_price;
+   evt.market_price     = c.market_price;
+   evt.mfe_low          = 0.0;
+   evt.mfe_high         = 0.0;
+   g_mfeTracker.GetRange(c.position_id, evt.mfe_low, evt.mfe_high);
    evt.total_volume     = c.total_volume;
    evt.reason           = c.reason_string;
    evt.comment          = c.comment;

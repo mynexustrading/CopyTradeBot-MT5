@@ -184,6 +184,9 @@ private:
       if(!PositionSelectByTicket(candidate.position_id))
          return;
 
+      if(candidate.symbol == "")
+         candidate.symbol = PositionGetString(POSITION_SYMBOL);
+
       // For POSITION modification events: the transaction carries the NEW SL/TP
       // The position object already reflects the new values by the time we read it
       // So for SL/TP change detection, we treat:
@@ -204,9 +207,21 @@ private:
          candidate.price = PositionGetDouble(POSITION_PRICE_OPEN);
          long pos_type = PositionGetInteger(POSITION_TYPE);
          if(pos_type == POSITION_TYPE_BUY)
+         {
             candidate.direction = "BUY";
+            candidate.market_price = SymbolInfoDouble(
+               candidate.symbol,
+               SYMBOL_BID
+            );
+         }
          else if(pos_type == POSITION_TYPE_SELL)
+         {
             candidate.direction = "SELL";
+            candidate.market_price = SymbolInfoDouble(
+               candidate.symbol,
+               SYMBOL_ASK
+            );
+         }
 
          if(candidate.symbol == "")
             candidate.symbol = PositionGetString(POSITION_SYMBOL);

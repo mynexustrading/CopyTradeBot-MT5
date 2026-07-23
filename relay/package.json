@@ -1,7 +1,7 @@
 {
-  "name": "mt5-telegram-relay",
+  "name": "nexus-personal-signal-bot",
   "version": "1.0.0",
-  "description": "MT5 EA webhook relay to Telegram",
+  "description": "Ryan's personal MT5 trade signals to Telegram",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",

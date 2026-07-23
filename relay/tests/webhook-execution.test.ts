@@ -40,7 +40,7 @@ describe("Core Execution Events", () => {
     expect(res.body.message_id).toBeDefined();
     expect(telegram.sentMessages).toHaveLength(1);
     expect(telegram.sentMessages[0]).toContain("XAUUSD");
-    expect(telegram.sentMessages[0]).toContain("POSITION OPENED");
+    expect(telegram.sentMessages[0]).toContain("Buy Now");
   });
 
   // Test 2: Market SELL opens new position
@@ -62,7 +62,7 @@ describe("Core Execution Events", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
-    expect(telegram.sentMessages[0]).toContain("SELL");
+    expect(telegram.sentMessages[0]).toContain("Sell");
   });
 
   // Test 3: Add volume to existing position
@@ -83,7 +83,7 @@ describe("Core Execution Events", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
-    expect(telegram.sentMessages[0]).toContain("POSITION INCREASED");
+    expect(telegram.sentMessages[0]).toContain("Buy Now");
   });
 
   // Test 4: Partial close existing position
@@ -92,6 +92,7 @@ describe("Core Execution Events", () => {
       event_type: "POSITION_PARTIALLY_CLOSED",
       direction: "SELL",
       volume: 0.05,
+      total_volume: 1.95,
       price: 3242.0,
       idempotency_key: "12345678|partial-001",
     });
@@ -104,8 +105,11 @@ describe("Core Execution Events", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
-    expect(telegram.sentMessages[0]).toContain("POSITION PARTIALLY CLOSED");
-    expect(telegram.sentMessages[0]).toContain("0.05");
+    expect(telegram.sentMessages[0]).toContain("Partial Stop Loss");
+    expect(telegram.sentMessages[0]).not.toContain("Partial Close");
+    expect(telegram.sentMessages[0]).toContain(
+      "Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A2.5%",
+    );
   });
 
   // Test 5: Full close existing position
@@ -127,6 +131,7 @@ describe("Core Execution Events", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
-    expect(telegram.sentMessages[0]).toContain("POSITION CLOSED");
+    expect(telegram.sentMessages[0]).toContain("Cut Loss");
+    expect(telegram.sentMessages[0]).not.toContain("Position Closed");
   });
 });
