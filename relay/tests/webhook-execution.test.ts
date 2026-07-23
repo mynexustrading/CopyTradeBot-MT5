@@ -40,7 +40,7 @@ describe("Core Execution Events", () => {
     expect(res.body.message_id).toBeDefined();
     expect(telegram.sentMessages).toHaveLength(1);
     expect(telegram.sentMessages[0]).toContain("XAUUSD");
-    expect(telegram.sentMessages[0]).toContain("BUY NOW");
+    expect(telegram.sentMessages[0]).toContain("Buy Now");
   });
 
   // Test 2: Market SELL opens new position
@@ -62,28 +62,7 @@ describe("Core Execution Events", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
-    expect(telegram.sentMessages[0]).toContain("SELL");
-  });
-
-  // Test 3: Add volume to existing position
-  it("should accept POSITION_INCREASED", async () => {
-    const payload = buildPayload({
-      event_type: "POSITION_INCREASED",
-      direction: "BUY",
-      volume: 0.05,
-      price: 3240.0,
-      idempotency_key: "12345678|increase-001",
-    });
-    const body = JSON.stringify(payload);
-
-    const res = await request(app)
-      .post("/webhooks/mt5/events")
-      .set(makeHeaders(body))
-      .send(body);
-
-    expect(res.status).toBe(200);
-    expect(res.body.ok).toBe(true);
-    expect(telegram.sentMessages[0]).toContain("BUY NOW");
+    expect(telegram.sentMessages[0]).toContain("Sell Now");
   });
 
   // Test 4: Partial close existing position
@@ -105,7 +84,9 @@ describe("Core Execution Events", () => {
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
     expect(telegram.sentMessages[0]).toContain("Partial");
-    expect(telegram.sentMessages[0]).toContain("0.05");
+    expect(telegram.sentMessages[0]).toContain("Partial");
+    expect(telegram.sentMessages[0]).toContain("%");
+    expect(telegram.sentMessages[0]).not.toContain("Volume 手数：0.05");
   });
 
   // Test 5: Full close existing position
@@ -127,6 +108,6 @@ describe("Core Execution Events", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
-    expect(telegram.sentMessages[0]).toContain("Position Closed");
+    expect(telegram.sentMessages[0]).toContain("Cut Loss");
   });
 });

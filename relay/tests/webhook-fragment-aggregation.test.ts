@@ -63,8 +63,11 @@ describe("Broker Fragment Aggregation", () => {
     expect(telegram.sentMessages).toHaveLength(1);
     expect(telegram.editedMessages).toHaveLength(1);
 
-    // The visible content must reflect the combined 2.00 lot close.
-    expect(telegram.sentMessages[0]).toContain("2.00");
+    // Raw lots are intentionally hidden; the combined close is shown as 100%.
+    expect(telegram.sentMessages[0]).toContain(
+      "Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A100% \u5168\u90E8",
+    );
+    expect(telegram.sentMessages[0]).not.toContain("2.00");
     // Second response should reuse the first message_id.
     expect(r2.body.message_id).toBe(r1.body.message_id);
   });
@@ -88,7 +91,10 @@ describe("Broker Fragment Aggregation", () => {
     }
     expect(telegram.sentMessages).toHaveLength(1);
     expect(telegram.editedMessages).toHaveLength(2);
-    expect(telegram.sentMessages[0]).toContain("1.50");
+    expect(telegram.sentMessages[0]).toContain(
+      "Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A100% \u5168\u90E8",
+    );
+    expect(telegram.sentMessages[0]).not.toContain("1.50");
   });
 
   it("does NOT aggregate close events across different positions", async () => {
@@ -129,7 +135,7 @@ describe("Broker Fragment Aggregation", () => {
       idempotency_key: "acct|o1",
     });
     const o2 = buildPayload({
-      event_type: "POSITION_INCREASED",
+      event_type: "POSITION_OPENED",
       direction: "BUY",
       volume: 1.0,
       price: 3234.56,
@@ -144,7 +150,7 @@ describe("Broker Fragment Aggregation", () => {
 
   it("sends only ONE sticker when a BE close arrives as two fragments", async () => {
     // Two fragments of the same BE close, arriving within the aggregation
-    // window. Each fragment on its own resolves to be-out.png. The second
+    // window. Each fragment on its own resolves to the BE sticker. The second
     // fragment must edit the first text message and NOT send a second sticker.
     const frag1 = buildPayload({
       event_type: "STOP_LOSS_TRIGGERED",
@@ -181,8 +187,7 @@ describe("Broker Fragment Aggregation", () => {
     expect(telegram.sentMessages).toHaveLength(1);
     expect(telegram.editedMessages).toHaveLength(1);
     // Critical: exactly one sticker, not two.
-    expect(telegram.sentPhotos).toHaveLength(1);
-    expect(telegram.sentPhotos[0]).toContain("be-out.png");
+    expect(telegram.sentStickers).toHaveLength(1);
   });
 
   it("sends only ONE sticker across 3 partial-close fragments", async () => {
@@ -207,7 +212,7 @@ describe("Broker Fragment Aggregation", () => {
     }
     expect(telegram.sentMessages).toHaveLength(1);
     expect(telegram.editedMessages).toHaveLength(2);
-    expect(telegram.sentPhotos).toHaveLength(1);
+    expect(telegram.sentStickers).toHaveLength(1);
   });
 
   it("promotes a fragmented PARTIAL+CLOSE sequence into a single close message", async () => {
@@ -240,7 +245,10 @@ describe("Broker Fragment Aggregation", () => {
 
     expect(telegram.sentMessages).toHaveLength(1);
     expect(telegram.editedMessages).toHaveLength(1);
-    // Aggregated message should show 2.00 total closed volume.
-    expect(telegram.sentMessages[0]).toContain("2.00");
+    // Aggregated full-close message hides raw lots and shows 100%.
+    expect(telegram.sentMessages[0]).toContain(
+      "Closed Volume \u5E73\u4ED3\u624B\u6570\uFF1A100% \u5168\u90E8",
+    );
+    expect(telegram.sentMessages[0]).not.toContain("2.00");
   });
 });

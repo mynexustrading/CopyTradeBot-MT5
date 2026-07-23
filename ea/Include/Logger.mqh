@@ -55,7 +55,7 @@ public:
          case DS_SUCCESS:              status_str = "SUCCESS"; break;
          case DS_RETRYABLE_FAILURE:    status_str = "RETRYABLE"; break;
          case DS_NON_RETRYABLE_FAILURE: status_str = "NON_RETRYABLE"; break;
-         default:                      status_str = "PENDING"; break;
+         default:                      status_str = "QUEUED"; break;
       }
       Info("WebhookClient",
            StringFormat("Delivery: key=%s http=%d status=%s",

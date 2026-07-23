@@ -5,20 +5,33 @@ import type { BusinessEvent, RelayResponse, TradeEventPayload } from "../types.j
 import type { DedupService } from "../services/dedup.js";
 import type { AuditService } from "../services/audit.js";
 import type { TelegramService } from "../services/telegram.js";
+import type { DiscordService } from "../services/discord.js";
 import { formatTelegramMessage } from "../formatters/telegram-formatter.js";
-import { resolveSticker } from "../formatters/sticker-resolver.js";
 import {
-  classifyMarketOrderFromHistory,
-  type MarketOrderClassification,
-} from "../domain/market-order-classifier.js";
+  inferStrategyClass,
+  resolveSticker,
+} from "../formatters/sticker-resolver.js";
 
 interface WebhookDeps {
   readonly dedup: DedupService;
   readonly audit: AuditService;
   readonly telegram: TelegramService;
+  readonly discord?: DiscordService;
+  readonly signalFilter?: {
+    readonly account: string;
+    readonly magic: number;
+  };
 }
 
 const CLOSE_FAMILY: ReadonlySet<BusinessEvent> = new Set([
+  "POSITION_PARTIALLY_CLOSED",
+  "POSITION_CLOSED",
+  "STOP_LOSS_TRIGGERED",
+  "TAKE_PROFIT_TRIGGERED",
+]);
+
+const VANTAGE_SIGNAL_EVENTS: ReadonlySet<BusinessEvent> = new Set([
+  "POSITION_OPENED",
   "POSITION_PARTIALLY_CLOSED",
   "POSITION_CLOSED",
   "STOP_LOSS_TRIGGERED",
@@ -75,7 +88,14 @@ function aggregateCloseFragments(
     price: weightedPrice,
     open_price: sibling.open_price || incoming.open_price,
     total_volume,
+    mfe_low: mergeMinimumPositive(sibling.mfe_low, incoming.mfe_low),
+    mfe_high: Math.max(sibling.mfe_high ?? 0, incoming.mfe_high ?? 0),
   };
+}
+
+function mergeMinimumPositive(a?: number, b?: number): number {
+  const values = [a ?? 0, b ?? 0].filter((value) => value > 0);
+  return values.length > 0 ? Math.min(...values) : 0;
 }
 
 export function createWebhookRouter(deps: WebhookDeps): Router {
@@ -106,7 +126,28 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
     }
 
     const payload = parsed.data;
-    let marketOrderClassification: MarketOrderClassification | undefined;
+
+    // Defence in depth: the MT5 EA applies the same restrictions, and the
+    // relay also rejects events from another account or strategy magic.
+    if (
+      deps.signalFilter &&
+      (payload.account !== deps.signalFilter.account ||
+        payload.magic !== deps.signalFilter.magic ||
+        !VANTAGE_SIGNAL_EVENTS.has(payload.event_type))
+    ) {
+      deps.audit.log(
+        payload.idempotency_key,
+        "signal_filtered",
+        `account=${payload.account} magic=${payload.magic} event=${payload.event_type}`,
+      );
+      const response: RelayResponse = {
+        ok: true,
+        duplicate: false,
+        accepted: false,
+      };
+      res.status(200).json(response);
+      return;
+    }
 
     // Step 2: Dedup check
     const dedupResult = deps.dedup.check(payload.idempotency_key);
@@ -121,17 +162,6 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
       };
       res.status(200).json(response);
       return;
-    }
-
-    if (
-      (payload.event_type === "POSITION_OPENED" ||
-        payload.event_type === "POSITION_INCREASED") &&
-      payload.direction
-    ) {
-      marketOrderClassification = classifyMarketOrderFromHistory(
-        payload,
-        deps.dedup.getExecutionHistory(payload.symbol, payload.direction),
-      );
     }
 
     // Step 3: Record in dedup table (before sending to prevent race)
@@ -159,6 +189,7 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
       const sibling = deps.dedup.findRecentCloseSibling(
         payload.position_id,
         FRAGMENT_AGGREGATION_WINDOW_SECONDS,
+        payload.price,
       );
       if (sibling) {
         effectivePayload = aggregateCloseFragments(sibling.payload, payload);
@@ -168,6 +199,7 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
 
     // Step 5: For close events, calculate overall P&L including previous partial closes
     let overallProfitable: boolean | null = null;
+    let partialTakeProfitLevel: 1 | 2 | undefined;
     if (
       (effectivePayload.event_type === "POSITION_CLOSED" ||
         effectivePayload.event_type === "POSITION_PARTIALLY_CLOSED") &&
@@ -182,6 +214,7 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
       // Sum P&L from previous closes (excluding the sibling we're merging
       // into — its volume is already counted inside effectivePayload).
       for (const prev of prevCloses) {
+        if (prev.idempotency_key === payload.idempotency_key) continue;
         if (siblingKey && prev.idempotency_key === siblingKey) continue;
         const entry = prev.open_price ?? prev.price;
         if (entry > 0 && prev.price > 0) {
@@ -201,28 +234,110 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
       }
     }
 
-    // Format and send text message first, then sticker image
+    if (
+      effectivePayload.event_type === "POSITION_PARTIALLY_CLOSED" &&
+      effectivePayload.position_id &&
+      overallProfitable === true
+    ) {
+      partialTakeProfitLevel = deps.dedup.getNextPartialTakeProfitLevel(
+        effectivePayload.position_id,
+        siblingKey,
+      );
+    }
+
+    const entryPayload = effectivePayload.position_id
+      ? deps.dedup.getPositionEntry(effectivePayload.position_id)
+      : null;
+    const strategyClass = inferStrategyClass(
+      effectivePayload,
+      entryPayload?.comment,
+    );
+
+    // For fresh signals, publish the native sticker before the text.
     const message = formatTelegramMessage(
       effectivePayload,
       overallProfitable,
-      marketOrderClassification,
+      partialTakeProfitLevel,
+      strategyClass,
+      entryPayload?.volume,
+    );
+    const stickerResult = resolveSticker(
+      effectivePayload,
+      partialTakeProfitLevel,
+      strategyClass,
     );
     let messageId: string | undefined;
     // Fragment aggregation edits an existing text message whose original
     // sticker (if any) is already attached. Don't send another sticker for
-    // the follow-up fragments, or the user sees duplicate images.
-    let didAggregate = false;
+    // follow-up fragments.
+
+    const sendFreshSignal = async (): Promise<string> => {
+      let stickerMessageId: string | undefined;
+      try {
+        if (stickerResult) {
+          stickerMessageId = await deps.telegram.sendSticker(stickerResult.fileId);
+          deps.audit.log(
+            payload.idempotency_key,
+            "sticker_sent",
+            `sticker=${stickerResult.name} message_id=${stickerMessageId}`,
+          );
+        }
+
+        const textMessageId = await deps.telegram.sendMessage(message);
+        deps.dedup.updateMessageId(payload.idempotency_key, textMessageId);
+        deps.audit.log(
+          payload.idempotency_key,
+          "telegram_sent",
+          `message_id=${textMessageId}`,
+        );
+        return textMessageId;
+      } catch (err) {
+        if (stickerMessageId) {
+          try {
+            await deps.telegram.deleteMessage(stickerMessageId);
+          } catch {
+            // Best-effort rollback; preserve the original delivery error.
+          }
+        }
+        throw err;
+      }
+    };
 
     try {
       if (siblingKey && payload.position_id) {
         const sibling = deps.dedup.findRecentCloseSibling(
           payload.position_id,
           FRAGMENT_AGGREGATION_WINDOW_SECONDS,
+          payload.price,
         );
         if (sibling) {
           await deps.telegram.editMessage(sibling.messageId, message);
           messageId = sibling.messageId;
-          didAggregate = true;
+          if (deps.discord) {
+            const discordMessageId = deps.dedup.getDiscordMessageId(
+              sibling.idempotencyKey,
+            );
+            if (discordMessageId) {
+              try {
+                await deps.discord.editMessage(discordMessageId, message);
+                deps.dedup.updateDiscordMessageId(
+                  payload.idempotency_key,
+                  discordMessageId,
+                );
+                deps.audit.log(
+                  payload.idempotency_key,
+                  "discord_edited",
+                  `sibling=${sibling.idempotencyKey} message_id=${discordMessageId}`,
+                );
+              } catch (err) {
+                deps.audit.log(
+                  payload.idempotency_key,
+                  "discord_edit_failed",
+                  err instanceof Error ? err.message : String(err),
+                );
+              }
+            }
+          }
           // Persist aggregated payload on the sibling row so subsequent
           // fragments continue to compound against the combined state.
           deps.dedup.updateAggregatedPayload(sibling.idempotencyKey, {
@@ -237,22 +352,10 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
           );
         } else {
           // Sibling vanished between the two lookups — fall back to send.
-          messageId = await deps.telegram.sendMessage(message);
-          deps.dedup.updateMessageId(payload.idempotency_key, messageId);
-          deps.audit.log(
-            payload.idempotency_key,
-            "telegram_sent",
-            `message_id=${messageId}`,
-          );
+          messageId = await sendFreshSignal();
         }
       } else {
-        messageId = await deps.telegram.sendMessage(message);
-        deps.dedup.updateMessageId(payload.idempotency_key, messageId);
-        deps.audit.log(
-          payload.idempotency_key,
-          "telegram_sent",
-          `message_id=${messageId}`,
-        );
+        messageId = await sendFreshSignal();
       }
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
@@ -274,31 +377,14 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
       return;
     }
 
-    // Send sticker image after the (freshly-sent) text message. Skip when we
-    // aggregated into a prior fragment — that fragment's sticker already
-    // replies to this same text message.
-    if (!didAggregate) {
-      const stickerResult = resolveSticker(
-        effectivePayload,
-        marketOrderClassification,
-      );
-      if (stickerResult) {
-        try {
-          await deps.telegram.sendPhoto(stickerResult.filePath, messageId);
-          deps.audit.log(
-            payload.idempotency_key,
-            "sticker_sent",
-            `sticker=${stickerResult.name}`,
-          );
-        } catch (err) {
-          const errorMsg = err instanceof Error ? err.message : String(err);
-          deps.audit.log(
-            payload.idempotency_key,
-            "sticker_failed",
-            `sticker=${stickerResult.name} error=${errorMsg}`,
-          );
-          // Sticker failure does not block response
-        }
+    if (deps.discord && !siblingKey) {
+      try {
+        const discordId = await deps.discord.sendMessage(message);
+        deps.dedup.updateDiscordMessageId(payload.idempotency_key, discordId);
+        deps.audit.log(payload.idempotency_key, "discord_sent", `message_id=${discordId}`);
+      } catch (err) {
+        deps.audit.log(payload.idempotency_key, "discord_failed",
+          err instanceof Error ? err.message : String(err));
       }
     }
 

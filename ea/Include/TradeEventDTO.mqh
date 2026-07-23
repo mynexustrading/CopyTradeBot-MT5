@@ -15,7 +15,6 @@ struct NormalizedTradeEventCandidate
    ENUM_DEAL_TYPE               deal_type;
    ENUM_DEAL_ENTRY              deal_entry;
    ENUM_DEAL_REASON             deal_reason;
-   ENUM_ORDER_STATE             order_state;
 
    // Tickets and IDs
    ulong    order_ticket;
@@ -28,9 +27,6 @@ struct NormalizedTradeEventCandidate
    double   price;
    double   sl;
    double   tp;
-   double   prev_sl;
-   double   prev_tp;
-   double   prev_volume;
    double   open_price;
    double   total_volume;
 
@@ -46,9 +42,7 @@ struct NormalizedTradeEventCandidate
 
    // Flags
    bool     has_deal;
-   bool     has_order;
    bool     has_position;
-   bool     is_pending_order;
 };
 
 //--- Final classified event ready for webhook delivery

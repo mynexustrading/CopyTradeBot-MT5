@@ -1,244 +1,184 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import { formatTelegramMessage } from "../src/formatters/telegram-formatter.js";
 import { buildPayload } from "./helpers.js";
 
 describe("Telegram Formatter", () => {
-  it("should format POSITION_OPENED with all fields", () => {
-    const payload = buildPayload({
+  it("formats a BUY entry in the approved ICT EA style", () => {
+    const msg = formatTelegramMessage(buildPayload({
       event_type: "POSITION_OPENED",
       symbol: "XAUUSD",
       direction: "BUY",
-      volume: 0.1,
-      price: 3234.56,
-      sl: 3228.0,
-      tp: 3248.0,
-    });
+      volume: 0.05,
+      price: 4170,
+      sl: 4162,
+      tp: 4200,
+      occurred_at: "2026-07-06T03:35:43.000Z",
+    }));
 
-    const msg = formatTelegramMessage(payload);
-
-    expect(msg).toContain("XAUUSD");
-    expect(msg).toContain("\u9EC4\u91D1");
-    expect(msg).toContain("\u505A\u591A BUY NOW");
-    expect(msg).toContain("\u5165\u573A Entry\uFF1A<b>3234.56</b>");
-    expect(msg).toContain("\u9632\u5B88 SL\uFF1A<b>3228.00</b>");
-    expect(msg).toContain("\u76EE\u6807 TP\uFF1A<b>3248.00</b>");
-    expect(msg).toContain("\u624B\u6570 Volume: 0.10");
-    expect(msg).toContain("\u5355\u53F7 Position: 530218319");
-    expect(msg).toContain("Educational purpose only. Trade at your own risk.");
-    expect(msg).not.toContain("LONG ORDER");
-    expect(msg).not.toContain("Nexus Group");
+    expect(msg).toContain("<b>🤖 ICT EA Signal 信号</b>");
+    expect(msg).toContain("<b>⭐️ XAUUSD 黄金现货</b>");
+    expect(msg).toContain("<b>📈 Buy Now 做多</b>");
+    expect(msg).toContain("Entry 入场：4170.00");
+    expect(msg).toContain("Stop Loss 防守：4162.00");
+    expect(msg).toContain("Take Profit 目标：4200.00");
+    expect(msg).toContain("Volume 手数：100% 正常");
+    expect(msg).not.toContain("0.05");
+    expect(msg).not.toContain("Position");
+    expect(msg).toContain("Time UTC+8：2026-07-06，08:35:43");
+    expect(msg).toContain("北京时间：2026 年 7 月 6 日，八点三十五分");
+    expect(msg).toMatch(/<i>#XAUUSD #NexusTradingClub #ICTSMC<\/i>$/);
   });
 
-  it("should format POSITION_OPENED SELL with SELL NOW direction", () => {
-    const payload = buildPayload({
+  it("formats a SELL entry and dynamic symbol hashtag", () => {
+    const msg = formatTelegramMessage(buildPayload({
       event_type: "POSITION_OPENED",
-      symbol: "EURUSD",
+      symbol: "BTCUSD",
       direction: "SELL",
-      volume: 0.5,
-      price: 1.0845,
-    });
-
-    const msg = formatTelegramMessage(payload);
-
-    expect(msg).toContain("\u505A\u7A7A SELL NOW");
-    expect(msg).not.toContain("SHORT TRADE");
-    expect(msg).not.toContain("SHORT ORDER");
+      volume: 0.05,
+    }));
+    expect(msg).toContain("<b>📉 Sell Now 做空</b>");
+    expect(msg).toMatch(/<i>#BTCUSD #NexusTradingClub #ICTSMC<\/i>$/);
   });
 
-  it("should format STOP_LOSS_TRIGGERED", () => {
-    const payload = buildPayload({
-      event_type: "STOP_LOSS_TRIGGERED",
-      price: 3228.0,
-    });
-
-    const msg = formatTelegramMessage(payload);
-
-    expect(msg).toContain("Stop Loss Hit");
-    expect(msg).toContain("\u6B62\u635F SL");
-  });
-
-  it("should format TAKE_PROFIT_TRIGGERED", () => {
-    const payload = buildPayload({
-      event_type: "TAKE_PROFIT_TRIGGERED",
-      price: 3248.0,
-    });
-
-    const msg = formatTelegramMessage(payload);
-
-    expect(msg).toContain("Take Profit Hit");
-    expect(msg).toContain("\u76EE\u6807 TP");
-  });
-
-  it("should format SL_UPDATED with SL and TP values", () => {
-    const payload = buildPayload({
-      event_type: "SL_UPDATED",
-      sl: 3225.0,
-      tp: 3255.0,
-    });
-
-    const msg = formatTelegramMessage(payload);
-
-    expect(msg).toContain("Stop Loss");
-    expect(msg).toContain("3225.00");
-    expect(msg).toContain("3255.00");
-  });
-
-  it("should format PENDING_ORDER_CREATED with order ticket", () => {
-    const payload = buildPayload({
-      event_type: "PENDING_ORDER_CREATED",
-      order_ticket: "88112233",
-      position_id: null,
-      deal_ticket: null,
-    });
-
-    const msg = formatTelegramMessage(payload);
-
-    expect(msg).toContain("BUY LIMIT");
-    expect(msg).toContain("\u9650\u4EF7\u505A\u591A");
-    expect(msg).toContain("88112233");
-    expect(msg).not.toContain("Limit Order");
-    expect(msg).not.toContain("LONG ORDER");
-  });
-
-  it("should handle zero SL/TP with dash", () => {
-    const payload = buildPayload({
+  it("uses dashes for unset stop loss and take profit", () => {
+    const msg = formatTelegramMessage(buildPayload({
       event_type: "POSITION_OPENED",
       sl: 0,
       tp: 0,
-    });
-
-    const msg = formatTelegramMessage(payload);
-
-    const lines = msg.split("\n");
-    const slLine = lines.find((l) => l.includes("\u9632\u5B88 SL"));
-    const tpLine = lines.find((l) => l.includes("\u76EE\u6807 TP"));
-    expect(slLine).toContain("\u2014");
-    expect(tpLine).toContain("\u2014");
+    }));
+    expect(msg).toContain("Stop Loss 防守：—");
+    expect(msg).toContain("Take Profit 目标：—");
   });
 
-  it("should format partial close with volume", () => {
-    const payload = buildPayload({
-      event_type: "POSITION_PARTIALLY_CLOSED",
-      volume: 0.05,
-      price: 3242.0,
-      reason: "MANUAL",
-    });
-
-    const msg = formatTelegramMessage(payload);
-
-    expect(msg).toContain("Partial Close");
-    expect(msg).toContain("0.05");
-  });
-
-  it("should include pips in partial close message", () => {
-    const payload = buildPayload({
+  it("formats continuation TP1 using actual closed percentage", () => {
+    const msg = formatTelegramMessage(buildPayload({
       event_type: "POSITION_PARTIALLY_CLOSED",
       direction: "BUY",
-      open_price: 3234.56,
-      price: 3237.56, // +30 pips
-      volume: 0.05,
+      open_price: 4170,
+      price: 4178,
+      sl: 4170,
+      tp: 4200,
+      volume: 0.02,
+      total_volume: 0.03,
       symbol: "XAUUSD",
-    });
-
-    const msg = formatTelegramMessage(payload);
-
-    expect(msg).toContain("Pips:");
-    expect(msg).toContain("+30.0");
+    }), true, 1, "continuation", 0.05);
+    expect(msg).toContain("Continuation TP1: Partial Take Profit");
+    expect(msg).toContain("PIPS 盈利点：+80.0 PIPS");
+    expect(msg).toContain("Closed Volume 平仓手数：40% 五分之二");
   });
 
-  it("should include pips in full close message", () => {
-    const payload = buildPayload({
-      event_type: "POSITION_CLOSED",
+  it("formats continuation TP2", () => {
+    const msg = formatTelegramMessage(buildPayload({
+      event_type: "POSITION_PARTIALLY_CLOSED",
+      direction: "BUY",
+      open_price: 4170,
+      price: 4185,
+      volume: 0.01,
+      total_volume: 0.02,
+    }), true, 2, "continuation", 0.05);
+    expect(msg).toContain("Continuation TP2: Partial Take Profit");
+    expect(msg).toContain("Closed Volume 平仓手数：20% 五分之一");
+  });
+
+  it("formats counter-trend TP1", () => {
+    const msg = formatTelegramMessage(buildPayload({
+      event_type: "POSITION_PARTIALLY_CLOSED",
       direction: "SELL",
-      open_price: 3240.0,
-      price: 3235.0, // +50 pips profit for SELL
-      volume: 0.1,
-      symbol: "XAUUSD",
-    });
-
-    const msg = formatTelegramMessage(payload);
-
-    expect(msg).toContain("Pips:");
-    expect(msg).toContain("+50.0");
+      open_price: 4170,
+      price: 4162,
+      volume: 0.02,
+      total_volume: 0.03,
+    }), true, 1, "counter_trend", 0.05);
+    expect(msg).toContain(
+      "Counter-Trend TP1: Partial Take Profit, Stop Loss to Break-Even",
+    );
+    expect(msg).toContain("Stop Loss 防守：4170.00");
+    expect(msg).toContain("Closed Volume 平仓手数：40% 五分之二");
   });
 
-  it("should include negative pips for losing close", () => {
-    const payload = buildPayload({
-      event_type: "POSITION_CLOSED",
-      direction: "BUY",
-      open_price: 3240.0,
-      price: 3238.0, // -20 pips loss
-      volume: 0.1,
-      symbol: "XAUUSD",
-    });
-
-    const msg = formatTelegramMessage(payload);
-
-    expect(msg).toContain("Pips:");
-    expect(msg).toContain("-20.0");
-  });
-
-  it("should format stop-loss close near entry as Stop Loss Hit, not Take Profit", () => {
-    const payload = buildPayload({
-      event_type: "POSITION_CLOSED",
-      direction: "BUY",
-      open_price: 4400,
-      price: 4399.8, // near entry
-      sl: 4399.8, // but stop loss stayed below entry
-      symbol: "XAUUSD",
-    });
-
-    const msg = formatTelegramMessage(payload);
-
-    expect(msg).toContain("Stop Loss Hit");
-    expect(msg).not.toContain("Take Profit Hit");
-  });
-
-  it("should format STOP_LOSS_TRIGGERED above entry as Break-Even Hit", () => {
-    const payload = buildPayload({
-      event_type: "STOP_LOSS_TRIGGERED",
-      direction: "BUY",
-      open_price: 4400,
-      price: 4400.5,
-      sl: 4400.5,
-      symbol: "XAUUSD",
-    });
-
-    const msg = formatTelegramMessage(payload);
-
-    expect(msg).toContain("Break-Even Hit");
-    expect(msg).not.toContain("Stop Loss Hit");
-  });
-
-  it("should include pips in STOP_LOSS_TRIGGERED message", () => {
-    const payload = buildPayload({
-      event_type: "STOP_LOSS_TRIGGERED",
-      direction: "BUY",
-      open_price: 3240.0,
-      price: 3235.0, // -50 pips
-      volume: 0.1,
-      symbol: "XAUUSD",
-    });
-
-    const msg = formatTelegramMessage(payload);
-
-    expect(msg).toContain("Pips:");
-    expect(msg).toContain("-50.0");
-  });
-
-  it("should include pips in TAKE_PROFIT_TRIGGERED message", () => {
-    const payload = buildPayload({
+  it("formats continuation TP3 full exit", () => {
+    const msg = formatTelegramMessage(buildPayload({
       event_type: "TAKE_PROFIT_TRIGGERED",
       direction: "BUY",
-      open_price: 3234.56,
-      price: 3254.56, // +200 pips
-      volume: 0.1,
-      symbol: "XAUUSD",
-    });
+      open_price: 4170,
+      sl: 4162,
+      price: 4200,
+      tp: 4200,
+      volume: 0.02,
+    }), true, undefined, "continuation", 0.05);
+    expect(msg).toContain("Continuation TP3: Full TP Hit");
+    expect(msg).toContain("Stop Loss 防守：4162.00");
+    expect(msg).toContain("Take Profit 目标：4200.00");
+    expect(msg).toContain("Closed Volume 平仓手数：40% 五分之二");
+  });
 
-    const msg = formatTelegramMessage(payload);
+  it("formats counter-trend TP2 full exit", () => {
+    const msg = formatTelegramMessage(buildPayload({
+      event_type: "TAKE_PROFIT_TRIGGERED",
+      direction: "SELL",
+      open_price: 4170,
+      price: 4150,
+      tp: 4150,
+    }), true, undefined, "counter_trend", 0.05);
+    expect(msg).toContain("Counter-Trend TP2: Full TP Hit");
+  });
 
-    expect(msg).toContain("Pips:");
-    expect(msg).toContain("+200.0");
+  it("formats break-even hit and negative slippage", () => {
+    const msg = formatTelegramMessage(buildPayload({
+      event_type: "STOP_LOSS_TRIGGERED",
+      direction: "BUY",
+      open_price: 4170,
+      price: 4169.8,
+      sl: 4170,
+      tp: 4200,
+      volume: 0.05,
+    }), false, undefined, null, 0.05);
+    expect(msg).toContain("Break-Even Hit 保本离场");
+    expect(msg).toContain("Stop Loss 防守：4170.00");
+    expect(msg).toContain("Take Profit 目标：4200.00");
+    expect(msg).toContain("-2.0 PIPS (Slippage 滑点)");
+  });
+
+  it("formats stop loss hit", () => {
+    const msg = formatTelegramMessage(buildPayload({
+      event_type: "STOP_LOSS_TRIGGERED",
+      direction: "BUY",
+      open_price: 4170,
+      price: 4162,
+      sl: 4162,
+      tp: 4200,
+    }), false, undefined, null, 0.05);
+    expect(msg).toContain("Stop Loss Hit 止损离场");
+    expect(msg).toContain("Stop Loss 防守：4162.00");
+    expect(msg).toContain("Take Profit 目标：4200.00");
+    expect(msg).toContain("-80.0 PIPS");
+  });
+
+  it("formats manual losing close as cut loss", () => {
+    const msg = formatTelegramMessage(buildPayload({
+      event_type: "POSITION_CLOSED",
+      direction: "BUY",
+      open_price: 4170,
+      price: 4166,
+      sl: 4162,
+      tp: 4200,
+    }), false, undefined, null, 0.05);
+    expect(msg).toContain("Cut Loss 提前止损");
+    expect(msg).toContain("Stop Loss 防守：4162.00");
+    expect(msg).toContain("Take Profit 目标：4200.00");
+    expect(msg).not.toContain("Position Closed");
+  });
+
+  it("formats a partial losing close as partial stop loss", () => {
+    const msg = formatTelegramMessage(buildPayload({
+      event_type: "POSITION_PARTIALLY_CLOSED",
+      direction: "BUY",
+      open_price: 4170,
+      price: 4168,
+      volume: 0.01,
+      total_volume: 0.04,
+    }), false, undefined, null, 0.05);
+    expect(msg).toContain("Partial Stop Loss 部分止损");
+    expect(msg).toContain("Closed Volume 平仓手数：20% 五分之一");
   });
 });

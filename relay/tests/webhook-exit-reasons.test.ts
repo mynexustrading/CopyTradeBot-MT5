@@ -35,7 +35,7 @@ describe("Exit Reasons", () => {
       .send(body);
 
     expect(res.status).toBe(200);
-    expect(telegram.sentMessages[0]).toContain("Position Closed");
+    expect(telegram.sentMessages[0]).toContain("Cut Loss");
   });
 
   // Test 17: Position closes by stop loss
@@ -101,7 +101,7 @@ describe("Exit Reasons", () => {
       .send(body);
 
     expect(res.status).toBe(200);
-    expect(telegram.sentMessages[0]).toContain("Take Profit Hit");
+    expect(telegram.sentMessages[0]).toContain("Full TP Hit");
   });
 
   // Test 19: Position closes by other/system reason
@@ -122,6 +122,6 @@ describe("Exit Reasons", () => {
       .send(body);
 
     expect(res.status).toBe(200);
-    expect(telegram.sentMessages[0]).toContain("Position Closed");
+    expect(telegram.sentMessages[0]).toContain("Cut Loss");
   });
 });

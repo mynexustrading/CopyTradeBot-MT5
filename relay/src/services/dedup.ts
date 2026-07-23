@@ -32,6 +32,18 @@ export class DedupService {
     return { isDuplicate: false };
   }
 
+  getDiscordMessageId(idempotencyKey: string): string | null {
+    const row = this.db
+      .prepare(
+        "SELECT discord_message_id FROM processed_events WHERE idempotency_key = ?",
+      )
+      .get(idempotencyKey) as
+      | { discord_message_id: string | null }
+      | undefined;
+
+    return row?.discord_message_id ?? null;
+  }
+
   record(payload: TradeEventPayload): void {
     this.db
       .prepare(
@@ -42,32 +54,6 @@ export class DedupService {
         type: payload.event_type,
         payload: JSON.stringify(payload),
       });
-  }
-
-  getExecutionHistory(
-    symbol: string,
-    direction: "BUY" | "SELL",
-  ): TradeEventPayload[] {
-    const rows = this.db
-      .prepare(
-        `SELECT payload FROM processed_events
-         WHERE event_type IN (
-           'POSITION_OPENED',
-           'POSITION_INCREASED',
-           'POSITION_PARTIALLY_CLOSED',
-           'POSITION_CLOSED',
-           'SL_UPDATED',
-           'SL_AND_TP_UPDATED',
-           'STOP_LOSS_TRIGGERED',
-           'TAKE_PROFIT_TRIGGERED'
-         )
-         AND json_extract(payload, '$.symbol') = ?
-         AND json_extract(payload, '$.direction') = ?
-         ORDER BY json_extract(payload, '$.occurred_at') ASC, received_at ASC, rowid ASC`,
-      )
-      .all(symbol, direction) as { payload: string }[];
-
-    return rows.map((row) => JSON.parse(row.payload) as TradeEventPayload);
   }
 
   /** Find all previous close events for a position to calculate overall P&L */
@@ -83,6 +69,49 @@ export class DedupService {
     return rows.map((r) => JSON.parse(r.payload) as TradeEventPayload);
   }
 
+  getPositionEntry(positionId: string): TradeEventPayload | null {
+    const row = this.db
+      .prepare(
+        `SELECT payload FROM processed_events
+         WHERE event_type = 'POSITION_OPENED'
+         AND json_extract(payload, '$.position_id') = ?
+         ORDER BY received_at ASC, rowid ASC
+         LIMIT 1`,
+      )
+      .get(positionId) as { payload: string } | undefined;
+
+    return row ? JSON.parse(row.payload) as TradeEventPayload : null;
+  }
+
+  /**
+   * Return the next strategy take-profit tier for a partial close.
+   * Recent rows are excluded because brokers can split one close into
+   * multiple deal fragments that the webhook aggregates into one message.
+   */
+  getNextPartialTakeProfitLevel(
+    positionId: string,
+    aggregatedSiblingKey?: string | null,
+  ): 1 | 2 {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS count
+         FROM processed_events
+         WHERE event_type = 'POSITION_PARTIALLY_CLOSED'
+         AND json_extract(payload, '$.position_id') = ?
+         AND telegram_message_id IS NOT NULL
+         AND (? IS NULL OR idempotency_key != ?)`,
+      )
+      .get(
+        positionId,
+        aggregatedSiblingKey ?? null,
+        aggregatedSiblingKey ?? null,
+      ) as {
+        count: number;
+      };
+
+    return Math.min(row.count + 1, 2) as 1 | 2;
+  }
+
   /**
    * Find the most recent close-family event for the same position within the
    * given window. Used to aggregate broker-fragmented fills (e.g. a 2.00 lot
@@ -91,6 +120,7 @@ export class DedupService {
   findRecentCloseSibling(
     positionId: string,
     windowSeconds: number,
+    incomingPrice: number,
   ): {
     idempotencyKey: string;
     messageId: string;
@@ -107,12 +137,13 @@ export class DedupService {
            'TAKE_PROFIT_TRIGGERED'
          )
          AND json_extract(payload, '$.position_id') = ?
+         AND ABS(json_extract(payload, '$.price') - ?) <= 0.20
          AND telegram_message_id IS NOT NULL
          AND received_at >= datetime('now', ?)
          ORDER BY received_at ASC, rowid ASC
          LIMIT 1`,
       )
-      .get(positionId, `-${windowSeconds} seconds`) as
+      .get(positionId, incomingPrice, `-${windowSeconds} seconds`) as
       | {
           idempotency_key: string;
           telegram_message_id: string;
@@ -145,6 +176,14 @@ export class DedupService {
     this.db
       .prepare(
         "UPDATE processed_events SET telegram_message_id = @msgId WHERE idempotency_key = @key",
+      )
+      .run({ msgId: messageId, key: idempotencyKey });
+  }
+
+  updateDiscordMessageId(idempotencyKey: string, messageId: string): void {
+    this.db
+      .prepare(
+        "UPDATE processed_events SET discord_message_id = @msgId WHERE idempotency_key = @key",
       )
       .run({ msgId: messageId, key: idempotencyKey });
   }
