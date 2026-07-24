@@ -22,7 +22,6 @@ function main(): void {
     discord,
     signalFilter: {
       account: config.allowedAccount,
-      magic: config.allowedMagic,
     },
   });
 

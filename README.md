@@ -58,8 +58,9 @@ The relay sends native Telegram stickers from the
 upload PNG images. Continuation and counter-trend trades use distinct TP
 stickers. For every mapped signal, the sticker is delivered before its text.
 If the sticker fails, the text is withheld and the event remains retryable.
-Every automated notification starts with bold `🤖 ICT EA Signal`. Its first
-hashtag follows the traded symbol, followed by
+Every current automated notification starts with bold
+`🤖 ICT EA Signal 信号 (ICT 5M)`. Its first hashtag follows the traded symbol,
+followed by
 `#NexusTradingClub #ICTSMC`.
 
 ## MT5 installation

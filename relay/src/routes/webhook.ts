@@ -11,6 +11,7 @@ import {
   inferStrategyClass,
   resolveSticker,
 } from "../formatters/sticker-resolver.js";
+import { resolveStrategy } from "../domain/strategy-registry.js";
 
 interface WebhookDeps {
   readonly dedup: DedupService;
@@ -19,7 +20,6 @@ interface WebhookDeps {
   readonly discord?: DiscordService;
   readonly signalFilter?: {
     readonly account: string;
-    readonly magic: number;
   };
 }
 
@@ -126,13 +126,14 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
     }
 
     const payload = parsed.data;
+    const signalStrategy = resolveStrategy(payload.magic);
 
     // Defence in depth: the MT5 EA applies the same restrictions, and the
     // relay also rejects events from another account or strategy magic.
     if (
       deps.signalFilter &&
       (payload.account !== deps.signalFilter.account ||
-        payload.magic !== deps.signalFilter.magic ||
+        !signalStrategy ||
         !VANTAGE_SIGNAL_EVENTS.has(payload.event_type))
     ) {
       deps.audit.log(
@@ -260,6 +261,7 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
       partialTakeProfitLevel,
       strategyClass,
       entryPayload?.volume,
+      signalStrategy,
     );
     const stickerResult = resolveSticker(
       effectivePayload,

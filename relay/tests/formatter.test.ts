@@ -29,6 +29,19 @@ describe("Telegram Formatter", () => {
     expect(msg).toMatch(/<i>#XAUUSD #NexusTradingClub #ICTSMC<\/i>$/);
   });
 
+  it("adds the ICT 5M source label to a signal", () => {
+    const msg = formatTelegramMessage(
+      buildPayload({ event_type: "POSITION_OPENED", magic: 190055 }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { magic: 190055, label: "ICT 5M" },
+    );
+
+    expect(msg).toContain("(ICT 5M)");
+  });
+
   it("formats a SELL entry and dynamic symbol hashtag", () => {
     const msg = formatTelegramMessage(buildPayload({
       event_type: "POSITION_OPENED",

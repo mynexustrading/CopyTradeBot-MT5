@@ -2,11 +2,11 @@ import type { TradeEventPayload } from "../types.js";
 import type { StrategyClass } from "./sticker-resolver.js";
 import { calculatePips, formatPips, pipDistance } from "./pips.js";
 import { isBreakEvenFromSl } from "../domain/exit-classifier.js";
+import type { SignalStrategy } from "../domain/strategy-registry.js";
 
 const MARKET_DISCLAIMER =
   "\u26A0\uFE0F \u4EC5\u4F9B\u6559\u5B66\u53C2\u8003\uFF0C\u8BF7\u81EA\u884C\u627F\u62C5\u98CE\u9669 Educational purpose only. Trade at your own risk.";
-const ICT_SIGNAL_HEADER =
-  "<b>\u{1F916} ICT EA Signal \u4FE1\u53F7</b>";
+const ICT_SIGNAL_HEADER = "\u{1F916} ICT EA Signal \u4FE1\u53F7";
 const NORMAL_AUTOMATED_VOLUME = 0.05;
 const BE_TOLERANCE_PIPS = 5;
 
@@ -24,6 +24,7 @@ export function formatTelegramMessage(
   partialTakeProfitLevel?: 1 | 2,
   strategyClass?: StrategyClass | null,
   originalPositionVolume?: number | null,
+  signalStrategy?: SignalStrategy | null,
 ): string {
   let formatted: string;
   switch (payload.event_type) {
@@ -60,7 +61,15 @@ export function formatTelegramMessage(
       );
       break;
   }
-  return `${ICT_SIGNAL_HEADER}\n\n${formatted}\n${signalHashtags(payload.symbol)}`;
+  const strategyWarning = signalStrategy?.warning;
+  const formattedWithStrategyWarning = strategyWarning
+    ? formatted.replace(
+      `<i>${MARKET_DISCLAIMER}</i>`,
+      `<i>${strategyWarning}</i>\n\n<i>${MARKET_DISCLAIMER}</i>`,
+    )
+    : formatted;
+  const strategyLabel = signalStrategy ? ` (${signalStrategy.label})` : "";
+  return `<b>${ICT_SIGNAL_HEADER}${strategyLabel}</b>\n\n${formattedWithStrategyWarning}\n${signalHashtags(payload.symbol)}`;
 }
 
 function formatEntry(p: TradeEventPayload): string {

@@ -19,13 +19,13 @@ describe("Vantage signal restrictions", () => {
       db,
       webhookSecret: TEST_SECRET,
       telegram,
-      signalFilter: { account: "22503452", magic: 190055 },
+      signalFilter: { account: "33940088" },
     });
   });
 
   it("publishes the configured strategy market execution", async () => {
     const payload = buildPayload({
-      account: "22503452",
+      account: "33940088",
       magic: 190055,
       event_type: "POSITION_OPENED",
       idempotency_key: "vantage-open-1",
@@ -39,12 +39,13 @@ describe("Vantage signal restrictions", () => {
     expect(res.status).toBe(200);
     expect(res.body.accepted).toBe(true);
     expect(telegram.sentMessages).toHaveLength(1);
+    expect(telegram.sentMessages[0]).toContain("(ICT 5M)");
   });
 
   it("suppresses another account or magic number", async () => {
     for (const overrides of [
       { account: "99999999", magic: 190055 },
-      { account: "22503452", magic: 0 },
+      { account: "33940088", magic: 0 },
     ]) {
       const payload = buildPayload({
         ...overrides,
@@ -65,7 +66,7 @@ describe("Vantage signal restrictions", () => {
 
   it("labels sequential profitable partials TP1 then TP2", async () => {
     const first = buildPayload({
-      account: "22503452",
+      account: "33940088",
       magic: 190055,
       event_type: "POSITION_PARTIALLY_CLOSED",
       position_id: "vantage-position-1",
@@ -84,7 +85,7 @@ describe("Vantage signal restrictions", () => {
       .send(firstBody);
 
     const second = buildPayload({
-      account: "22503452",
+      account: "33940088",
       magic: 190055,
       event_type: "POSITION_PARTIALLY_CLOSED",
       position_id: "vantage-position-1",

@@ -23,7 +23,6 @@ export interface AppDeps {
   readonly discord?: DiscordService;
   readonly signalFilter?: {
     readonly account: string;
-    readonly magic: number;
   };
 }
 
