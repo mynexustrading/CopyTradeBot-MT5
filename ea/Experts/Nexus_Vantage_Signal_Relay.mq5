@@ -21,7 +21,6 @@ input string   InpRelayURL     = "http://127.0.0.1:3001/webhooks/mt5/events";   
 input string   InpWebhookSecret = "nexus";                                       // HMAC shared secret
 input string   InpTerminalID   = "vantage-33940088-mac";                         // Terminal identifier
 input long     InpExpectedLogin = 33940088;                                      // Required Vantage account
-input long     InpSourceMagic  = 190055;                                         // Nexus ICT/SMC strategy magic
 input int      InpTimerSeconds = 5;                                            // Retry timer interval (seconds)
 input int      InpTimeout      = 5000;                                         // HTTP timeout (ms)
 
@@ -101,8 +100,8 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       return;
    }
 
-   // Vantage notifier is restricted to the Nexus ICT/SMC strategy.
-   if(InpSourceMagic > 0 && candidate.magic != InpSourceMagic)
+   // Vantage notifier is restricted to approved live-account test strategies.
+   if(!IsApprovedStrategyMagic(candidate.magic))
       return;
 
    //--- Step 2: Classify
@@ -166,6 +165,16 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       // Non-retryable: log and drop
       CLogger::Error("EA", "Non-retryable failure, dropping: " + idempotency_key);
    }
+}
+
+//+------------------------------------------------------------------+
+//| Only the approved Vantage live-account test strategies publish. |
+//+------------------------------------------------------------------+
+bool IsApprovedStrategyMagic(const long magic)
+{
+   return magic == 190055 ||  // ICT 5M v2.18
+          magic == 191153 ||  // ICT 15M v0.3
+          magic == 190231;    // FOMO 30M v0.2
 }
 
 //+------------------------------------------------------------------+

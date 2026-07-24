@@ -42,6 +42,33 @@ describe("Vantage signal restrictions", () => {
     expect(telegram.sentMessages[0]).toContain("(ICT 5M)");
   });
 
+  it("publishes approved ICT 15M and FOMO 30M strategies", async () => {
+    for (const [magic, label] of [
+      [191153, "ICT 15M"],
+      [190231, "FOMO 30M"],
+    ] as const) {
+      const payload = buildPayload({
+        account: "33940088",
+        magic,
+        event_type: "POSITION_OPENED",
+        idempotency_key: `vantage-open-${magic}`,
+      });
+      const body = JSON.stringify(payload);
+      const res = await request(app)
+        .post("/webhooks/mt5/events")
+        .set(makeHeaders(body))
+        .send(body);
+
+      expect(res.status).toBe(200);
+      expect(res.body.accepted).toBe(true);
+      expect(telegram.sentMessages.at(-1)).toContain(`(${label})`);
+    }
+
+    expect(telegram.sentMessages.at(-1)).toContain(
+      "⚠️ FOMO 30M uses a wider technical Stop Loss",
+    );
+  });
+
   it("suppresses another account or magic number", async () => {
     for (const overrides of [
       { account: "99999999", magic: 190055 },
