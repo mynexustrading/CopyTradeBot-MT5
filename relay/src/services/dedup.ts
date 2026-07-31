@@ -3,6 +3,7 @@ import type { TradeEventPayload } from "../types.js";
 
 export interface DedupResult {
   readonly isDuplicate: boolean;
+  readonly status: "missing" | "pending" | "delivered";
   readonly existingMessageId?: string;
 }
 
@@ -16,20 +17,24 @@ export class DedupService {
   check(idempotencyKey: string): DedupResult {
     const row = this.db
       .prepare(
-        "SELECT telegram_message_id FROM processed_events WHERE idempotency_key = ?",
+        "SELECT telegram_message_id, delivery_status FROM processed_events WHERE idempotency_key = ?",
       )
       .get(idempotencyKey) as
-      | { telegram_message_id: string | null }
+      | {
+          telegram_message_id: string | null;
+          delivery_status: "pending" | "delivered";
+        }
       | undefined;
 
     if (row) {
       return {
         isDuplicate: true,
+        status: row.delivery_status,
         existingMessageId: row.telegram_message_id ?? undefined,
       };
     }
 
-    return { isDuplicate: false };
+    return { isDuplicate: false, status: "missing" };
   }
 
   getDiscordMessageId(idempotencyKey: string): string | null {
@@ -47,7 +52,9 @@ export class DedupService {
   record(payload: TradeEventPayload): void {
     this.db
       .prepare(
-        "INSERT INTO processed_events (idempotency_key, event_type, payload) VALUES (@key, @type, @payload)",
+        `INSERT INTO processed_events
+           (idempotency_key, event_type, payload, delivery_status)
+         VALUES (@key, @type, @payload, 'pending')`,
       )
       .run({
         key: payload.idempotency_key,
@@ -172,12 +179,18 @@ export class DedupService {
       .run({ payload: JSON.stringify(aggregated), key: idempotencyKey });
   }
 
-  updateMessageId(idempotencyKey: string, messageId: string): void {
+  markDelivered(idempotencyKey: string, messageId: string): void {
     this.db
       .prepare(
-        "UPDATE processed_events SET telegram_message_id = @msgId WHERE idempotency_key = @key",
+        `UPDATE processed_events
+         SET telegram_message_id = @msgId, delivery_status = 'delivered'
+         WHERE idempotency_key = @key`,
       )
       .run({ msgId: messageId, key: idempotencyKey });
+  }
+
+  updateMessageId(idempotencyKey: string, messageId: string): void {
+    this.markDelivered(idempotencyKey, messageId);
   }
 
   updateDiscordMessageId(idempotencyKey: string, messageId: string): void {

@@ -152,7 +152,18 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
 
     // Step 2: Dedup check
     const dedupResult = deps.dedup.check(payload.idempotency_key);
-    if (dedupResult.isDuplicate) {
+    if (dedupResult.status === "pending") {
+      deps.audit.log(payload.idempotency_key, "duplicate_pending");
+      const response: RelayResponse = {
+        ok: false,
+        duplicate: false,
+        accepted: false,
+        error: "Signal delivery is still pending; retry later",
+      };
+      res.status(503).json(response);
+      return;
+    }
+    if (dedupResult.status === "delivered") {
       deps.audit.log(payload.idempotency_key, "duplicate_suppressed");
 
       const response: RelayResponse = {
@@ -169,15 +180,28 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
     try {
       deps.dedup.record(payload);
     } catch (err) {
-      // If insert fails due to unique constraint, it's a concurrent duplicate
-      deps.audit.log(payload.idempotency_key, "concurrent_duplicate");
-
-      const response: RelayResponse = {
-        ok: true,
-        duplicate: true,
-        accepted: true,
-      };
-      res.status(200).json(response);
+      // Resolve the winner's state instead of reporting an undelivered row
+      // as successful.
+      const concurrent = deps.dedup.check(payload.idempotency_key);
+      const delivered = concurrent.status === "delivered";
+      deps.audit.log(
+        payload.idempotency_key,
+        delivered ? "concurrent_duplicate" : "duplicate_pending",
+      );
+      const response: RelayResponse = delivered
+        ? {
+            ok: true,
+            duplicate: true,
+            accepted: true,
+            message_id: concurrent.existingMessageId,
+          }
+        : {
+            ok: false,
+            duplicate: false,
+            accepted: false,
+            error: "Signal delivery is still pending; retry later",
+          };
+      res.status(delivered ? 200 : 503).json(response);
       return;
     }
 
@@ -286,7 +310,7 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
         }
 
         const textMessageId = await deps.telegram.sendMessage(message);
-        deps.dedup.updateMessageId(payload.idempotency_key, textMessageId);
+        deps.dedup.markDelivered(payload.idempotency_key, textMessageId);
         deps.audit.log(
           payload.idempotency_key,
           "telegram_sent",
@@ -346,7 +370,7 @@ export function createWebhookRouter(deps: WebhookDeps): Router {
             ...effectivePayload,
             idempotency_key: sibling.idempotencyKey,
           });
-          deps.dedup.updateMessageId(payload.idempotency_key, sibling.messageId);
+          deps.dedup.markDelivered(payload.idempotency_key, sibling.messageId);
           deps.audit.log(
             payload.idempotency_key,
             "telegram_edited",

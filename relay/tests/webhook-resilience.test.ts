@@ -115,6 +115,52 @@ describe("Resilience", () => {
     expect(telegram.sentMessages).toHaveLength(1);
   });
 
+  it("returns retryable failure while the first delivery is still pending", async () => {
+    let releaseDelivery!: () => void;
+    let markSendStarted!: () => void;
+    const deliveryGate = new Promise<void>((resolve) => {
+      releaseDelivery = resolve;
+    });
+    const sendStarted = new Promise<void>((resolve) => {
+      markSendStarted = resolve;
+    });
+
+    telegram.sendMessage = async (text: string) => {
+      markSendStarted();
+      await deliveryGate;
+      telegram.sentMessages.push(text);
+      return "42";
+    };
+
+    const payload = buildPayload({
+      idempotency_key: "12345678|pending-race-001",
+    });
+    const body = JSON.stringify(payload);
+    const post = () =>
+      request(app)
+        .post("/webhooks/mt5/events")
+        .set(makeHeaders(body))
+        .send(body);
+
+    const firstRequest = post().then((response) => response);
+    await sendStarted;
+
+    const second = await post();
+    expect(second.status).toBe(503);
+    expect(second.body.ok).toBe(false);
+    expect(second.body.accepted).toBe(false);
+    expect(second.body.duplicate).toBe(false);
+
+    releaseDelivery();
+    const first = await firstRequest;
+    expect(first.status).toBe(200);
+
+    const third = await post();
+    expect(third.status).toBe(200);
+    expect(third.body.duplicate).toBe(true);
+    expect(telegram.sentMessages).toHaveLength(1);
+  });
+
   // Test 23: Invalid auth gets dropped and logged
   // Skipped: auth middleware is intentionally bypassed (HMAC alignment TODO)
   it.skip("should reject requests with invalid auth", async () => {
