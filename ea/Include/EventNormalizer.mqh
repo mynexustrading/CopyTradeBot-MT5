@@ -39,6 +39,8 @@ public:
       candidate.volume      = HistoryDealGetDouble(candidate.deal_ticket, DEAL_VOLUME);
       candidate.price       = HistoryDealGetDouble(candidate.deal_ticket, DEAL_PRICE);
       candidate.magic       = HistoryDealGetInteger(candidate.deal_ticket, DEAL_MAGIC);
+      candidate.raw_magic   = candidate.magic;
+      candidate.opening_magic = candidate.magic;
       candidate.comment     = HistoryDealGetString(candidate.deal_ticket, DEAL_COMMENT);
       candidate.position_id = (ulong)HistoryDealGetInteger(candidate.deal_ticket, DEAL_POSITION_ID);
       candidate.time_msc    = HistoryDealGetInteger(candidate.deal_ticket, DEAL_TIME_MSC);
@@ -58,6 +60,8 @@ public:
       {
          candidate.direction =
             candidate.deal_type == DEAL_TYPE_BUY ? "SELL" : "BUY";
+         candidate.opening_magic =
+            ResolveOpeningStrategyMagic(candidate.position_id);
       }
 
       candidate.has_position =
@@ -79,6 +83,25 @@ public:
       }
 
       return true;
+   }
+
+   static long ResolveOpeningStrategyMagic(const ulong positionId)
+   {
+      if(positionId == 0 || !HistorySelectByPosition(positionId))
+         return 0;
+
+      int totalDeals = HistoryDealsTotal();
+      for(int i = 0; i < totalDeals; i++)
+      {
+         ulong ticket = HistoryDealGetTicket(i);
+         if(ticket == 0)
+            continue;
+         ENUM_DEAL_ENTRY entry =
+            (ENUM_DEAL_ENTRY)HistoryDealGetInteger(ticket, DEAL_ENTRY);
+         if(entry == DEAL_ENTRY_IN || entry == DEAL_ENTRY_INOUT)
+            return HistoryDealGetInteger(ticket, DEAL_MAGIC);
+      }
+      return 0;
    }
 
 private:

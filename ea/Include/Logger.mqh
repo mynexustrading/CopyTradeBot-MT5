@@ -83,6 +83,19 @@ public:
             StringFormat("Dead-lettered after %d attempts: key=%s",
                          attempts, idempotency_key));
    }
+
+   static void LogRejectedExecution(ulong deal_ticket,
+                                    ulong position_id,
+                                    ENUM_DEAL_ENTRY deal_entry,
+                                    string reason,
+                                    long raw_magic,
+                                    long opening_magic)
+   {
+      Warn("EA",
+           StringFormat("Rejected execution: deal=%I64u position=%I64u entry=%s reason=%s raw_magic=%d opening_magic=%d",
+                        deal_ticket, position_id, EnumToString(deal_entry),
+                        reason, raw_magic, opening_magic));
+   }
 };
 
 #endif

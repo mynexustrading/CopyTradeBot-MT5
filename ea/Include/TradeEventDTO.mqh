@@ -35,6 +35,8 @@ struct NormalizedTradeEventCandidate
 
    // Metadata
    long     magic;
+   long     raw_magic;
+   long     opening_magic;
    string   comment;
    string   reason_string;
    datetime trans_time;

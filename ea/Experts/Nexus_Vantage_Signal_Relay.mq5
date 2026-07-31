@@ -100,9 +100,23 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       return;
    }
 
+   // Manual exit deals may carry magic 0. Correlate them only when the
+   // position's opening deal proves ownership by an approved strategy.
+   if(!IsApprovedStrategyMagic(candidate.magic) &&
+      IsApprovedStrategyMagic(candidate.opening_magic))
+      candidate.magic = candidate.opening_magic;
+
    // Vantage notifier is restricted to approved live-account test strategies.
    if(!IsApprovedStrategyMagic(candidate.magic))
+   {
+      CLogger::LogRejectedExecution(candidate.deal_ticket,
+                                    candidate.position_id,
+                                    candidate.deal_entry,
+                                    "unapproved_strategy_magic",
+                                    candidate.raw_magic,
+                                    candidate.opening_magic);
       return;
+   }
 
    //--- Step 2: Classify
    ENUM_BUSINESS_EVENT event_type = CEventClassifier::Classify(candidate);
