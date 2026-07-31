@@ -31,6 +31,10 @@ also include this member-facing note above the standard educational disclaimer:
 - Full TP when the strategy closes all remaining volume
 - Stop-loss or break-even exit
 
+ICT 5M and ICT 15M entries carry the strategy's final enabled Take Profit as
+a broker-side TP, and the same non-zero TP is written in the member signal.
+FOMO 30M keeps its existing dynamic full-TP trading behavior unchanged.
+
 Order placement and management callbacks are not part of this codebase. The
 bot observes executed deals only.
 
@@ -60,6 +64,10 @@ show the final closing volume as a percentage of the original entry volume.
 The relay assigns TP1/TP2 from the realized partial-close sequence and carries
 the entry's continuation/counter-trend class into its exit notifications. The
 final profitable close always uses the matching native Full TP sticker.
+
+Manual exit deals are published only when the notifier can correlate the
+position to an opening deal from one of the three approved strategy magics.
+Uncorrelated manual trades remain rejected.
 
 ## Telegram stickers
 
@@ -126,6 +134,9 @@ production and use embeds instead of server stickers. Discord failures are
 isolated from Telegram so they cannot create duplicate Telegram signals.
 Broker-split closes edit the original Telegram and Discord messages so both
 channels stay aligned after partial or full close fragmentation.
+Retries received while the first Telegram delivery is still pending return a
+retryable failure; they are never reported as successfully delivered
+duplicates.
 
 After changing the notifier's approved magic list, compile
 `Nexus_Vantage_Signal_Relay.mq5` in the Vantage MetaEditor before relying on

@@ -11,7 +11,7 @@ describe("Telegram Formatter", () => {
       volume: 0.05,
       price: 4170,
       sl: 4162,
-      tp: 4200,
+      tp: 4200.25,
       occurred_at: "2026-07-06T03:35:43.000Z",
     }));
 
@@ -20,7 +20,7 @@ describe("Telegram Formatter", () => {
     expect(msg).toContain("<b>📈 Buy Now 做多</b>");
     expect(msg).toContain("Entry 入场：4170.00");
     expect(msg).toContain("Stop Loss 防守：4162.00");
-    expect(msg).toContain("Take Profit 目标：4200.00");
+    expect(msg).toContain("Take Profit 目标：4200.25");
     expect(msg).toContain("Volume 手数：100% 正常");
     expect(msg).not.toContain("0.05");
     expect(msg).not.toContain("Position");
