@@ -12,7 +12,8 @@ This is a live Nexus Lab service. It receives Vantage strategy events on port
 
 ## Guardrails
 
-- Expected MT5 account: Vantage `33940088`; expected strategy magic: `190055`.
+- Expected MT5 account: Vantage `33940088`; approved strategy magics:
+  `190055` (ICT 5M), `191153` (ICT 15M), and `190231` (FOMO 30M).
 - Do not attach the relay EA to extra charts or change live routing without
   Ryan's explicit approval.
 - Never print, move or commit `.env`, databases, logs, backups or live tokens.
