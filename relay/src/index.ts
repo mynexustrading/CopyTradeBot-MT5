@@ -25,7 +25,7 @@ function main(): void {
     },
   });
 
-  app.listen(config.port, () => {
+  app.listen(config.port, "127.0.0.1", () => {
     console.log(`[Relay] Listening on port ${config.port}`);
   });
 }

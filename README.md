@@ -116,6 +116,9 @@ has to be open under the Vantage CrossOver bottle, Algo Trading must be enabled,
 WebRequest must allow `http://127.0.0.1:3001`, and the MT5 EA must be attached
 to exactly one chart.
 
+The relay listener is explicitly bound to `127.0.0.1`; it must not listen on a
+public or data-centre network interface.
+
 ## Current Deployment Status
 
 ```text
