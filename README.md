@@ -1,199 +1,148 @@
-# MT5 Copy Trade Telegram Bot
+# Nexus Automated Signal Bot for MT5
 
-**[繁體中文](README.zh-TW.md)** | **[简体中文](README.zh-CN.md)**
+This project publishes executed trades from the approved Vantage live-account
+test strategies to Telegram and Discord. It is not a trade copier.
 
-MT5 Expert Advisor that captures trade events from a TMGM-backed MT5 account and pushes bilingual (English + Traditional Chinese) notifications to Telegram through a relay service.
+## Locked source
 
-**Flow:** MT5 EA (MQL5) → Webhook POST → Relay Service (TypeScript/Express) → Telegram Bot API
+- Account: `33940088`
+- Strategy magics: `190055` (ICT 5M), `191153` (ICT 15M), and `190231` (FOMO 30M)
+- Relay port: `3001`
+- MT5 EA: `Nexus_Vantage_Signal_Relay.mq5`
+- MT5 include folder: `NexusAutomatedSignalBot`
 
-## Prerequisites
+The account and strategy-magic restrictions are enforced by both the MT5 EA and
+relay. Events from any other magic are rejected.
 
-- **Node.js** v20+ (recommend using [nvm](https://github.com/nvm-sh/nvm))
-- **MetaTrader 5** (Windows or Mac via Wine)
-- A **Telegram Bot** (created via [@BotFather](https://t.me/BotFather))
-- The Telegram **Chat ID** where notifications should go
+## Strategy labels and FOMO warning
 
-## Project Structure
+Every signal header identifies its source strategy: `(ICT 5M)`, `(ICT 15M)`,
+or `(FOMO 30M)`. Telegram and Discord use the same label. FOMO 30M signals
+also include this member-facing note above the standard educational disclaimer:
 
-```
-copyTradeBot/
-├── ea/                        # MT5 Expert Advisor (MQL5)
-│   ├── Experts/
-│   │   └── TelegramRelay.mq5  # Main EA entry point
-│   └── Include/
-│       ├── EventNormalizer.mqh # Raw event → DTO transformation
-│       ├── EventClassifier.mqh # Trade event classification
-│       ├── JsonSerializer.mqh  # DTO → JSON serialization
-│       ├── WebhookClient.mqh   # HMAC-signed HTTP POST
-│       ├── RetryQueue.mqh      # Failed delivery retry queue
-│       ├── IdempotencyKeyBuilder.mqh
-│       ├── TradeEventDTO.mqh
-│       ├── Enums.mqh
-│       └── Logger.mqh
-└── relay/                     # Webhook relay service
-    └── src/
-        ├── index.ts           # Entry point
-        ├── app.ts             # Express app setup
-        ├── config.ts          # Env var loader
-        ├── routes/webhook.ts  # POST /webhooks/mt5/events
-        ├── services/
-        │   ├── telegram.ts    # Telegram Bot API client
-        │   ├── dedup.ts       # Idempotency dedup (SQLite)
-        │   └── audit.ts       # Event audit log
-        ├── formatters/
-        │   └── telegram-formatter.ts  # Bilingual message formatting
-        ├── middleware/auth.ts  # HMAC auth (currently bypassed)
-        ├── db/database.ts     # SQLite + WAL setup
-        └── types.ts
-```
+> ⚠️ FOMO 30M uses a wider technical Stop Loss to allow for 30-minute market
+> volatility. Risk is managed through position sizing; trade responsibly.
 
-## Setup
+## Published signals
 
-### 1. Relay Service
+- BUY or SELL after an entry is executed
+- TP1 partial profit
+- TP2 partial profit when used
+- Full TP when the strategy closes all remaining volume
+- Stop-loss or break-even exit
+
+ICT 5M and ICT 15M entries carry the strategy's final enabled Take Profit as
+a broker-side TP, and the same non-zero TP is written in the member signal.
+FOMO 30M keeps its existing dynamic full-TP trading behavior unchanged.
+
+Order placement and management callbacks are not part of this codebase. The
+bot observes executed deals only.
+
+## Strategy exit model
+
+The v2.16 strategy uses close sequence, not pip ranges:
+
+| Setup | TP1 | TP2 | TP3 |
+|---|---:|---:|---:|
+| Continuation | Close 40% | Close 30% | Close all remaining |
+| Counter-trend | Close 50% | Close all remaining | Disabled |
+
+At the default `0.05` lots and a `0.01` lot step, the strategy floors partial
+volumes:
+
+- continuation: `0.02`, then `0.01`, then final `0.02`;
+- counter-trend: `0.02`, then final `0.03`.
+
+The `0.05` fixed lot is the strategy's starting size. The hard equity-risk cap,
+soft daily-loss guard, and next-active-day cooldown may reduce the submitted
+volume to protect the account. This guarded behavior is intentional and remains
+part of the approved v2.16 baseline.
+
+Counter-trend TP1 moves the remaining Stop Loss to Break-Even. Final TP messages
+show the final closing volume as a percentage of the original entry volume.
+
+The relay assigns TP1/TP2 from the realized partial-close sequence and carries
+the entry's continuation/counter-trend class into its exit notifications. The
+final profitable close always uses the matching native Full TP sticker.
+
+Manual exit deals are published only when the notifier can correlate the
+position to an opening deal from one of the three approved strategy magics.
+Uncorrelated manual trades remain rejected.
+
+## Telegram stickers
+
+The relay sends native Telegram stickers from the
+`Nexus Trading Club 纽克斯俱乐部` pack using Telegram file IDs. It does not
+upload PNG images. Continuation and counter-trend trades use distinct TP
+stickers. For every mapped signal, the sticker is delivered before its text.
+If the sticker fails, the text is withheld and the event remains retryable.
+Every automated notification starts with bold `🤖 ICT EA Signal 信号` and the
+strategy label. Its first hashtag follows the traded symbol, followed by
+`#NexusTradingClub #ICTSMC`.
+
+## MT5 installation
+
+Copy:
+
+- `ea/Experts/Nexus_Vantage_Signal_Relay.mq5` to `MQL5/Experts/`;
+- all files from `ea/Include/` to `MQL5/Include/NexusAutomatedSignalBot/`.
+
+Compile the EA in MetaEditor. In Vantage MT5, allow WebRequest access to
+`http://127.0.0.1:3001`, enable Algo Trading, and attach the EA to one chart.
+
+## Relay
+
+The relay reads `relay/.env`. Build and start it from the `relay` directory:
 
 ```bash
-cd relay
-
-# Install dependencies
-npm install
-
-# Create .env from template (must be inside relay/ directory)
-cp .env.example .env
-```
-
-Edit `relay/.env` with your values:
-
-```env
-PORT=3000
-WEBHOOK_SECRET=pick-any-shared-secret
-TELEGRAM_BOT_TOKEN=123456:ABC-DEF...    # From @BotFather
-TELEGRAM_CHAT_ID=-100xxxxxxxxxx          # Your group/channel ID
-DB_PATH=./data/relay.db
-```
-
-#### Getting your Telegram Chat ID
-
-1. Add your bot to the target group/channel
-2. Send a message in that group
-3. Visit `https://api.telegram.org/bot<YOUR_BOT_TOKEN>/getUpdates`
-4. Look for `"chat":{"id":-100xxxxxxxxxx}` — that's your Chat ID
-
-#### Run the relay
-
-```bash
-# Development (hot reload)
-npm run dev
-
-# Production
 npm run build
 npm start
 ```
 
-#### Verify it's running
+The current Telegram destination is the official signal channel. Discord is
+enabled through `DISCORD_WEBHOOK_URL` in `relay/.env`.
 
-```bash
-curl http://localhost:3000/health
-# Should return: {"status":"ok"}
+Production service:
+
+```text
+LaunchAgent: com.nexus.automated-signal-relay
+RunAtLoad: true
+KeepAlive: true
+Health: http://127.0.0.1:3001/health
 ```
 
-### 2. Run as Background Service (recommended)
+The LaunchAgent starts after macOS login and restarts automatically. MT5 still
+has to be open under the Vantage CrossOver bottle, Algo Trading must be enabled,
+WebRequest must allow `http://127.0.0.1:3001`, and the MT5 EA must be attached
+to exactly one chart.
 
-Using [pm2](https://pm2.keymetrics.io/):
+The relay listener is explicitly bound to `127.0.0.1`; it must not listen on a
+public or data-centre network interface.
 
-```bash
-# Install pm2 globally
-npm install -g pm2
+## Current Deployment Status
 
-# Start the relay
-cd relay
-pm2 start npm --name "copy-trade-relay" -- start
-
-# Auto-restart on reboot
-pm2 startup
-pm2 save
-
-# Useful commands
-pm2 status                    # Check if running
-pm2 logs copy-trade-relay     # View logs
-pm2 restart copy-trade-relay  # Restart
-pm2 stop copy-trade-relay     # Stop
+```text
+EA source and compiled EX5: present in the Vantage bottle
+Expected Vantage account: 33940088
+Expected strategy magics: 190055 (ICT 5M), 191153 (ICT 15M), 190231 (FOMO 30M)
+Telegram destination: official signal channel
+Discord destination: configured webhook
+Discord format: production-approved embed cards
+Relay port 3001: running through com.nexus.automated-signal-relay
+Validation: 58 tests passed, 1 intentionally skipped
 ```
 
-### 3. MT5 Expert Advisor
+Telegram formats and stickers are approved. Discord formats are approved for
+production and use embeds instead of server stickers. Discord failures are
+isolated from Telegram so they cannot create duplicate Telegram signals.
+Broker-split closes edit the original Telegram and Discord messages so both
+channels stay aligned after partial or full close fragmentation.
+Retries received while the first Telegram delivery is still pending return a
+retryable failure; they are never reported as successfully delivered
+duplicates.
 
-#### Install EA files
-
-Copy files into your MT5 MQL5 directory:
-
-```bash
-# Find your MT5 MQL5 path:
-#   Windows: C:\Users\<you>\AppData\Roaming\MetaQuotes\Terminal\<hash>\MQL5
-#   Mac (Wine): ~/Library/Application Support/net.metaquotes.wine.metatrader5/drive_c/Program Files/MetaTrader 5/MQL5
-
-# Create the Include subfolder
-mkdir -p "$MQL5_PATH/Include/CopyTradeBot"
-
-# Copy files
-cp ea/Include/*.mqh "$MQL5_PATH/Include/CopyTradeBot/"
-cp ea/Experts/TelegramRelay.mq5 "$MQL5_PATH/Experts/"
-```
-
-#### Compile
-
-1. Open MetaEditor (F4 from MT5)
-2. Open `Experts/TelegramRelay.mq5`
-3. Compile (F7)
-
-#### Configure EA
-
-1. Drag `TelegramRelay` onto a chart
-2. In the **Inputs** tab, set:
-   - `InpRelayURL` = `http://<relay-machine-ip>:3000/webhooks/mt5/events`
-   - `InpWebhookSecret` = same value as `WEBHOOK_SECRET` in `.env`
-3. In MT5: **Tools → Options → Expert Advisors** → add `http://<relay-machine-ip>:3000` to the Allowed URLs list
-4. Enable **AutoTrading** (button in toolbar)
-
-> **Important:** The relay machine's IP must be reachable from the MT5 machine. If they're on the same LAN, use the local IP (e.g., `192.168.1.x`). If remote, you'll need port forwarding or a tunnel.
-
-### 4. Network Checklist
-
-- [ ] Relay machine firewall allows inbound on port 3000
-- [ ] MT5 machine can reach relay IP:3000 (`ping` / `curl` to test)
-- [ ] MT5 has the relay URL whitelisted in Tools → Options → Expert Advisors
-- [ ] Telegram bot has been added to the target chat/group
-
-## Message Format
-
-| Scenario | Notification |
-|----------|-------------|
-| Open position | 🟢 開倉 Open Position |
-| Partial close | 💵 收走部分利潤 Partial TP |
-| Full close + profit | 💰 止盈出場 Take Profit |
-| Full close + loss | 📉 止損出場 Stop Loss |
-| SL below entry | 🛡️ 修改止損 SL Updated |
-| SL at/above entry (BUY) | 🆙 保護推上 Breakeven+ |
-| TP modified | 🎯 修改止盈 TP Updated |
-| SL triggered | 🚨 止損觸發 SL Triggered |
-| TP triggered | 🏆 止盈觸發 TP Triggered |
-
-## Development
-
-```bash
-cd relay
-
-npm run dev          # Dev server with hot reload
-npm test             # Run tests
-npm run test:watch   # Watch mode
-npx tsc --noEmit     # Type check only
-```
-
-## Troubleshooting
-
-| Problem | Fix |
-|---------|-----|
-| `curl localhost:3000/health` fails | Relay not running — check `pm2 status` or start with `npm run dev` |
-| EA log says "WebRequest failed" | Add relay URL to MT5 allowed URLs (Tools → Options → Expert Advisors) |
-| EA log says "URL not configured" | Check EA input `InpRelayURL` is set |
-| No Telegram messages | Verify `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env`; check bot is in the chat |
-| Duplicate messages | Working as intended — dedup service filters them via SQLite |
-| EA logs are garbled | Logs are UTF-16LE: `iconv -f UTF-16LE -t UTF-8 <logfile>` |
+After changing the notifier's approved magic list, compile
+`Nexus_Vantage_Signal_Relay.mq5` in the Vantage MetaEditor before relying on
+new strategy events. The relay server can format all three approved sources,
+but the attached MT5 notifier does not load source changes until its EX5 is
+rebuilt.

@@ -1,25 +1,26 @@
 //+------------------------------------------------------------------+
-//| TelegramRelay.mq5 - MT5 EA for trade event relay to Telegram     |
+//| Nexus Vantage Signal Relay - ICT/SMC trade notifications          |
 //+------------------------------------------------------------------+
-#property copyright "CopyTradeBot"
+#property copyright "Nexus Automated Signal Bot"
 #property link      ""
 #property version   "1.00"
 #property strict
 
-#include <CopyTradeBot/Enums.mqh>
-#include <CopyTradeBot/TradeEventDTO.mqh>
-#include <CopyTradeBot/EventNormalizer.mqh>
-#include <CopyTradeBot/EventClassifier.mqh>
-#include <CopyTradeBot/IdempotencyKeyBuilder.mqh>
-#include <CopyTradeBot/JsonSerializer.mqh>
-#include <CopyTradeBot/WebhookClient.mqh>
-#include <CopyTradeBot/RetryQueue.mqh>
-#include <CopyTradeBot/Logger.mqh>
+#include <NexusAutomatedSignalBot/Enums.mqh>
+#include <NexusAutomatedSignalBot/TradeEventDTO.mqh>
+#include <NexusAutomatedSignalBot/EventNormalizer.mqh>
+#include <NexusAutomatedSignalBot/EventClassifier.mqh>
+#include <NexusAutomatedSignalBot/IdempotencyKeyBuilder.mqh>
+#include <NexusAutomatedSignalBot/JsonSerializer.mqh>
+#include <NexusAutomatedSignalBot/WebhookClient.mqh>
+#include <NexusAutomatedSignalBot/RetryQueue.mqh>
+#include <NexusAutomatedSignalBot/Logger.mqh>
 
 //--- Input parameters
-input string   InpRelayURL     = "http://192.168.1.232:3000/webhooks/mt5/events";  // Relay webhook URL
+input string   InpRelayURL     = "http://127.0.0.1:3001/webhooks/mt5/events";    // Vantage relay webhook URL
 input string   InpWebhookSecret = "nexus";                                       // HMAC shared secret
-input string   InpTerminalID   = "mac-01";                                       // Terminal identifier
+input string   InpTerminalID   = "vantage-33940088-mac";                         // Terminal identifier
+input long     InpExpectedLogin = 33940088;                                      // Required Vantage account
 input int      InpTimerSeconds = 5;                                            // Retry timer interval (seconds)
 input int      InpTimeout      = 5000;                                         // HTTP timeout (ms)
 
@@ -32,86 +33,19 @@ CRetryQueue    g_retryQueue;
 string g_dedupCache[DEDUP_CACHE_SIZE];
 int    g_dedupIndex = 0;
 
-//--- SL/TP cache per position (to detect which field changed)
-#define SLTP_CACHE_SIZE 64
-struct SLTPCacheEntry
-{
-   ulong    position_id;
-   double   sl;
-   double   tp;
-   bool     active;
-};
-SLTPCacheEntry g_sltpCache[SLTP_CACHE_SIZE];
-
-void InitSLTPCache()
-{
-   for(int i = 0; i < SLTP_CACHE_SIZE; i++)
-      g_sltpCache[i].active = false;
-}
-
-//--- Get cached SL/TP for a position. Returns false if not found.
-bool GetCachedSLTP(ulong pos_id, double &prev_sl, double &prev_tp)
-{
-   for(int i = 0; i < SLTP_CACHE_SIZE; i++)
-   {
-      if(g_sltpCache[i].active && g_sltpCache[i].position_id == pos_id)
-      {
-         prev_sl = g_sltpCache[i].sl;
-         prev_tp = g_sltpCache[i].tp;
-         return true;
-      }
-   }
-   return false;
-}
-
-//--- Update cached SL/TP for a position
-void UpdateSLTPCache(ulong pos_id, double sl, double tp)
-{
-   // Find existing entry
-   for(int i = 0; i < SLTP_CACHE_SIZE; i++)
-   {
-      if(g_sltpCache[i].active && g_sltpCache[i].position_id == pos_id)
-      {
-         g_sltpCache[i].sl = sl;
-         g_sltpCache[i].tp = tp;
-         return;
-      }
-   }
-   // Find empty slot
-   for(int i = 0; i < SLTP_CACHE_SIZE; i++)
-   {
-      if(!g_sltpCache[i].active)
-      {
-         g_sltpCache[i].position_id = pos_id;
-         g_sltpCache[i].sl = sl;
-         g_sltpCache[i].tp = tp;
-         g_sltpCache[i].active = true;
-         return;
-      }
-   }
-   // Cache full, overwrite first slot
-   g_sltpCache[0].position_id = pos_id;
-   g_sltpCache[0].sl = sl;
-   g_sltpCache[0].tp = tp;
-}
-
-void RemoveSLTPCache(ulong pos_id)
-{
-   for(int i = 0; i < SLTP_CACHE_SIZE; i++)
-   {
-      if(g_sltpCache[i].active && g_sltpCache[i].position_id == pos_id)
-      {
-         g_sltpCache[i].active = false;
-         return;
-      }
-   }
-}
-
 //+------------------------------------------------------------------+
 //| Expert initialization                                             |
 //+------------------------------------------------------------------+
 int OnInit()
 {
+   long account = AccountInfoInteger(ACCOUNT_LOGIN);
+   if(InpExpectedLogin > 0 && account != InpExpectedLogin)
+   {
+      CLogger::Warn("EA", StringFormat("Wrong account: expected=%I64d actual=%I64d",
+                                        InpExpectedLogin, account));
+      return INIT_PARAMETERS_INCORRECT;
+   }
+
    g_webhook.Init(InpRelayURL, InpWebhookSecret, InpTimeout);
    g_retryQueue.Init(&g_webhook);
 
@@ -121,9 +55,6 @@ int OnInit()
    // Initialize dedup cache
    for(int i = 0; i < DEDUP_CACHE_SIZE; i++)
       g_dedupCache[i] = "";
-
-   // Initialize SL/TP cache
-   InitSLTPCache();
 
    CLogger::Info("EA", StringFormat("Initialized: url=%s terminal=%s timer=%ds",
                                      InpRelayURL, InpTerminalID, InpTimerSeconds));
@@ -155,6 +86,9 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
                         const MqlTradeRequest &request,
                         const MqlTradeResult &result)
 {
+   if(trans.type != TRADE_TRANSACTION_DEAL_ADD)
+      return;
+
    //--- Log receipt
    CLogger::LogTransactionReceived(trans.type, trans.order, trans.deal, trans.position);
 
@@ -166,36 +100,37 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       return;
    }
 
-   //--- Step 1b: Inject cached prev SL/TP for POSITION events
-   if(candidate.trans_type == TRADE_TRANSACTION_POSITION && candidate.has_position)
+   // Manual exit deals may carry magic 0. Correlate them only when the
+   // position's opening deal proves ownership by an approved strategy.
+   if(!IsApprovedStrategyMagic(candidate.magic) &&
+      IsApprovedStrategyMagic(candidate.opening_magic))
+      candidate.magic = candidate.opening_magic;
+
+   // Vantage notifier is restricted to approved live-account test strategies.
+   if(!IsApprovedStrategyMagic(candidate.magic))
    {
-      double cached_sl = 0, cached_tp = 0;
-      if(GetCachedSLTP(candidate.position_id, cached_sl, cached_tp))
-      {
-         candidate.prev_sl = cached_sl;
-         candidate.prev_tp = cached_tp;
-      }
+      CLogger::LogRejectedExecution(candidate.deal_ticket,
+                                    candidate.position_id,
+                                    candidate.deal_entry,
+                                    "unapproved_strategy_magic",
+                                    candidate.raw_magic,
+                                    candidate.opening_magic);
+      return;
    }
 
    //--- Step 2: Classify
    ENUM_BUSINESS_EVENT event_type = CEventClassifier::Classify(candidate);
 
    if(event_type == BE_NONE)
-   {
-      // Still update cache if position has SL/TP (e.g. first open with SL/TP set)
-      if(candidate.has_position && (candidate.sl != 0.0 || candidate.tp != 0.0))
-         UpdateSLTPCache(candidate.position_id, candidate.sl, candidate.tp);
       return;
-   }
 
-   //--- Step 2b: Update SL/TP cache
-   if(candidate.has_position)
-   {
-      if(event_type == BE_POSITION_CLOSED)
-         RemoveSLTPCache(candidate.position_id);
-      else
-         UpdateSLTPCache(candidate.position_id, candidate.sl, candidate.tp);
-   }
+   // Publish the strategy's opening deal and realized exit deals only.
+   if(event_type != BE_POSITION_OPENED &&
+      event_type != BE_POSITION_PARTIALLY_CLOSED &&
+      event_type != BE_POSITION_CLOSED &&
+      event_type != BE_STOP_LOSS_TRIGGERED &&
+      event_type != BE_TAKE_PROFIT_TRIGGERED)
+      return;
 
    //--- Step 3: Build idempotency key
    long account = AccountInfoInteger(ACCOUNT_LOGIN);
@@ -244,6 +179,16 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       // Non-retryable: log and drop
       CLogger::Error("EA", "Non-retryable failure, dropping: " + idempotency_key);
    }
+}
+
+//+------------------------------------------------------------------+
+//| Only the approved Vantage live-account test strategies publish. |
+//+------------------------------------------------------------------+
+bool IsApprovedStrategyMagic(const long magic)
+{
+   return magic == 190055 ||  // ICT 5M v2.18
+          magic == 191153 ||  // ICT 15M v0.3
+          magic == 190231;    // FOMO 30M v0.2
 }
 
 //+------------------------------------------------------------------+

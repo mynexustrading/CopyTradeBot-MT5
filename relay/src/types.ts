@@ -3,17 +3,10 @@ import { z } from "zod";
 // ── Business Event Types ──────────────────────────────────────────
 export const BUSINESS_EVENTS = [
   "POSITION_OPENED",
-  "POSITION_INCREASED",
   "POSITION_PARTIALLY_CLOSED",
   "POSITION_CLOSED",
-  "SL_UPDATED",
-  "TP_UPDATED",
   "STOP_LOSS_TRIGGERED",
   "TAKE_PROFIT_TRIGGERED",
-  "PENDING_ORDER_CREATED",
-  "PENDING_ORDER_UPDATED",
-  "PENDING_ORDER_CANCELLED",
-  "PENDING_ORDER_FILLED",
 ] as const;
 
 export type BusinessEvent = (typeof BUSINESS_EVENTS)[number];
@@ -37,6 +30,8 @@ export const tradeEventSchema = z.object({
   sl: z.coerce.number().nonnegative(),
   tp: z.coerce.number().nonnegative(),
   open_price: z.coerce.number().nonnegative().optional().default(0),
+  mfe_low: z.coerce.number().nonnegative().optional().default(0),
+  mfe_high: z.coerce.number().nonnegative().optional().default(0),
   total_volume: z.coerce.number().nonnegative().optional().default(0),
   reason: z.string(),
   comment: z.string(),

@@ -26,6 +26,8 @@ function initSchema(database: Database.Database): void {
       idempotency_key TEXT PRIMARY KEY,
       event_type TEXT NOT NULL,
       telegram_message_id TEXT,
+      discord_message_id TEXT,
+      delivery_status TEXT NOT NULL DEFAULT 'delivered',
       received_at TEXT NOT NULL DEFAULT (datetime('now')),
       payload TEXT NOT NULL
     );
@@ -44,6 +46,26 @@ function initSchema(database: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_audit_log_key
       ON audit_log(idempotency_key);
   `);
+  ensureColumn(database, "processed_events", "discord_message_id", "TEXT");
+  ensureColumn(
+    database,
+    "processed_events",
+    "delivery_status",
+    "TEXT NOT NULL DEFAULT 'delivered'",
+  );
+}
+
+function ensureColumn(
+  database: Database.Database,
+  tableName: string,
+  columnName: string,
+  definition: string,
+): void {
+  const columns = database
+    .prepare(`PRAGMA table_info(${tableName})`)
+    .all() as Array<{ name: string }>;
+  if (columns.some((column) => column.name === columnName)) return;
+  database.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
 }
 
 export function closeDb(): void {

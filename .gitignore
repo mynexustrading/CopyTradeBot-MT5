@@ -1,6 +1,9 @@
 node_modules/
 dist/
 .env
+.env.*
+!.env.example
+.claude/settings.local.json
 *.db
 *.db-wal
 *.db-shm
@@ -9,3 +12,4 @@ data/
 .DS_Store
 .spectra/
 openspec/.vector-search.db*
+.omx/

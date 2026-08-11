@@ -6,6 +6,8 @@ interface Config {
   readonly telegramBotToken: string;
   readonly telegramChatId: string;
   readonly dbPath: string;
+  readonly allowedAccount: string;
+  readonly discordWebhookUrl?: string;
 }
 
 function requireEnv(key: string): string {
@@ -23,5 +25,7 @@ export function loadConfig(): Config {
     telegramBotToken: requireEnv("TELEGRAM_BOT_TOKEN"),
     telegramChatId: requireEnv("TELEGRAM_CHAT_ID"),
     dbPath: process.env["DB_PATH"] ?? "./data/relay.db",
+    allowedAccount: requireEnv("ALLOWED_ACCOUNT"),
+    discordWebhookUrl: process.env["DISCORD_WEBHOOK_URL"],
   };
 }

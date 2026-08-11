@@ -1,7 +1,7 @@
 {
-  "name": "mt5-telegram-relay",
+  "name": "nexus-automated-signal-bot",
   "version": "1.0.0",
-  "description": "MT5 EA webhook relay to Telegram",
+  "description": "Vantage ICT/SMC MT5 execution signals to Telegram",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
